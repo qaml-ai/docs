@@ -106,6 +106,7 @@
           {
             "group": "Guides",
             "pages": [
+              "camelrun/files",
               "camelrun/tools",
               "camelrun/human-input",
               "camelrun/structured-output",
@@ -113,16 +114,12 @@
               "camelrun/multi-agent",
               "camelrun/workflows",
               "camelrun/schedules",
-              "camelrun/browser",
-              "camelrun/computers",
-              "camelrun/files",
-              "camelrun/projects",
               "camelrun/images",
               "camelrun/models-and-keys",
               "camelrun/custom-models",
               "camelrun/definitions",
+              "camelrun/v1-to-v2",
               "camelrun/migrating",
-              "camelrun/export",
               "camelrun/production"
             ]
           },
@@ -132,17 +129,13 @@
               "camelrun/channels",
               "camelrun/voice",
               "camelrun/voice-calls",
-              "camelrun/webhooks",
-              "camelrun/mcp-server"
+              "camelrun/webhooks"
             ]
           },
           {
             "group": "Users and spend",
             "pages": [
               "camelrun/multi-user",
-              "camelrun/end-user-credits",
-              "camelrun/end-user-auto-top-up",
-              "camelrun/workspaces",
               "camelrun/observability"
             ]
           },
@@ -154,8 +147,7 @@
               "camelrun/events",
               "camelrun/errors",
               "camelrun/limits",
-              "camelrun/sdks",
-              "camelrun/cli"
+              "camelrun/sdks"
             ]
           },
           {

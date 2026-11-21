@@ -1,485 +1,120 @@
 ---
-title: 'camelRun TypeScript and Python SDKs'
-sidebarTitle: 'SDKs'
-description: 'The camelRun TypeScript and Python SDKs: Agents, upsert, run, stream, tools, the synchronous Python client, and the lower-level API.'
+title: 'camelRun v2 TypeScript SDK (@camelai/run)'
+sidebarTitle: 'TypeScript SDK'
+description: 'Reference for the zero-dependency @camelai/run v2 TypeScript SDK: CamelRun, CamelRunAdmin, AgentHandle, defineTool, ToolSession, SSE helpers, and CamelRunError.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/sdks.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/sdks.md)
 
-The two SDKs have the same features, named in each language's style; their
-version numbers are their own and do not line up.
+The camelRun v2 TypeScript SDK (`@camelai/run` `2.0.0`) has zero runtime dependencies and runs in Node 22+, Bun, Deno, and Cloudflare Workers.
 
-<CodeGroup>
-```bash TypeScript
-npm install @camelai/run   # Node 22+ (on Node 26: 26.5.1+), Bun, Deno, Cloudflare Workers
+```bash
+npm install @camelai/run
 ```
 
-```bash Python
-pip install camelai-run    # Python 3.11+
-pip install "camelai-run[server]"   # adds serve_tools
-pip install "camelai-run[pydantic]" # adds pydantic, for run(output=Model)
+<Note>
+Other languages (Python, Go, Rust, Ruby) can call the `/v2/*` REST, SSE, and WebSocket API directly using standard HTTP and WebSocket libraries. See [REST and WebSocket API](/camelrun/api).
+</Note>
+
+## Initialization
+
+```ts
+import { CamelRun, CamelRunAdmin } from "@camelai/run";
+
+const client = new CamelRun({
+  baseUrl: "https://run.camelai.com",
+  apiKey: process.env.CAMELRUN_API_KEY!,
+  // Optional overrides for custom runtimes or tests:
+  // fetch: customFetch,
+  // WebSocket: customWebSocket,
+});
+
+// Inspect tenant profile and balance
+const me = await client.me();
+
+// Close all active local-tool WebSocket sessions before process exit
+client.close();
 ```
-</CodeGroup>
 
-<Warning>
-Node 26.3.1 to 26.5.0 ship a `fetch` that stops sending requests on a
-connection that holds an agent's event stream, so tool replies and later calls
-time out. The TypeScript SDK warns once when it runs on one of them. Upgrade to
-Node 26.5.1 or later, or use Node 24 LTS.
-</Warning>
+For self-hosted or operator tenant creation (`POST /v2/tenants`):
 
-| TypeScript entry | |
+```ts
+const tenant = await CamelRun.createTenant({
+  baseUrl: "https://run.camelai.com",
+  adminKey: process.env.ADMIN_SECRET!,
+  name: "Acme Corp",
+  initialCreditsUsd: 25,
+});
+// Or: new CamelRunAdmin({ baseUrl, adminKey }).createTenant({ name, initialCreditsUsd })
+```
+
+## `CamelRun` namespaces
+
+| Namespace | Methods |
 | --- | --- |
-| `@camelai/run` | Everything portable: `Agents`, `tool`, `schema`, the lower-level `AgentRuntime` and `AgentClient`, and the types |
-| `@camelai/run/node` | The same for Node and Bun, plus local file paths as attachments and `nodeListener` |
-| `@camelai/run/server` | `serveTools`, `verifyRuntimeToken`, `runtimeAuth`, `runtimeIdentity`, `createAgentHandler`; `verifyFileUrl`, for checking a file URL a tool was sent |
-| `@camelai/run/watch` | `watchAgent`, for reading an agent from a browser |
-| `@camelai/run/chat` | `createAgentChat`, the framework-free chat store |
-| `@camelai/run/ai-sdk` | `AgentRuntimeChatTransport`, for the AI SDK's `useChat` |
-| `@camelai/run/mcp` | `fromMcpServer`, for attaching an MCP SDK server (needs `@modelcontextprotocol/sdk`) |
-| `@camelai/run/testing` | `testRuntime`, for signing identity tokens (and file URLs, `fileUrl`) in tests |
+| `client.me()` | `GET /v2/me` -> `TenantInfo` |
+| `client.tokens` | `create(input?)`, `list()`, `delete(id)` |
+| `client.providers` | `set(provider, { apiKey, baseUrl?, modelAliases? })` |
+| `client.billing` | `get()`, `addCredits({ amountUsd, refId?, note?, adminKey })` |
+| `client.definitions` | `upsert(slug, config)`, `list()`, `delete(slug)` |
+| `client.repos` | `create({ name? })`, `list()`, `get(repoId)`, `delete(repoId)`, `read(repoId, { path, at?, offset?, limit? })`, `write(repoId, input)`, `restore(repoId, { targetCommit, ref?, message? })`, `ls(repoId, opts?)`, `grep(repoId, input)`, `history(repoId, opts?)` |
+| `client.agents` | `upsert(key, config)`, `get(idOrKey, { tools? })`, `list()`, `delete(idOrKey)` |
+| `client.runs` | `create<TOutput>({ input, model?, instructions?, outputSchema?, tools?, maxSteps? })` |
+| `client.decisions` | `decide<TChoice>({ input, choices, instructions?, model? })` |
+| `client.voice` | `createSession({ agentIdOrKey, provider, voice? })`, `invokeTool(sessionId, { name, args?, callId? })` |
+| `client.channels` | `create(config)`, `sendInbound(channelId, payload, headers?)` |
+| `client.webhooks` | `create({ url, events?, secret? })`, `list()`, `delete(id)` |
+| `client.media` | `transcribe(input)`, `speech(input)`, `generateImage(input)`, `getImage(id)` |
+| `client.images` | `render(svg, { files? })` -> `RenderedImage` |
 
-The public types need nothing else installed: messages and events are declared
-in the SDK (`Message`, `AgentEvent`, `AssistantMessage` and the rest).
+## `AgentHandle`
 
-## Agents
+Returned by `client.agents.upsert()`, `client.agents.get()`, and `agent.fork()`.
 
-<CodeGroup>
-```ts TypeScript
-const agents = new Agents({ apiKey, url }); // or `await using agents = new Agents()`
-```
+Properties: `id`, `key`, `agentToken`, `repoId`, `branch`, `model`, `created`, `summary`.
 
-```python Python
-async with Agents(api_key, url=url) as agents:
-    ...
-```
-</CodeGroup>
-
-The Python SDK is async: every call is awaited inside `async def`. Synchronous
-code (a script, a Django or Flask view, a Celery task) uses
-[`camelai_run.sync`](#the-synchronous-python-client), which has the same names
-without `await`. Its names are the TypeScript ones in snake_case
-(`throw_on_error`, `run.tool_errors`, `part.is_error`), as the tables below show.
-
-- `apiKey` defaults to `CAMELAI_API_KEY`, and `url` to `CAMELAI_BASE_URL`, else
-  `https://run.camelai.com`.
-- `agents.close()` closes every agent's connection so the process can exit.
-  Their runs go on in camelRun. A process serving tools first finishes the calls
-  it is running, up to `drainMs` (Python `drain=`, seconds; default 25 s), while
-  new calls go to another process: call it on SIGTERM.
-- `connection` (Python `connection=`) says when agent handles hold their event
-  stream. `"lazy"`, the default, holds it only while `agent.stream()` reads a
-  run, so a server holding many agents keeps no idle connections, and
-  `agent.run()` asks for its outcome instead. A handle that serves tools, or has
-  `onEvent`, `onInput` or `onConnection`, holds the stream from `upsert` or
-  `get` until `close()`. `"eager"` holds it from the start for every handle.
-  Each `upsert`, `get`, `fork` and `agent` call can say otherwise.
-- `agents.runtime` is the lower-level `AgentRuntime`: definitions, volumes,
-  mounts, `listAgents()`, `browserToken(agentId)`, `inbox()` and
-  `toolSources(agentId)`.
-
-### `agents.upsert(key, config)`
-
-The agent for `key` (1 to 80 of `A-Z a-z 0-9 _ -`), made if there's none and
-brought to `config` if it differs. Returns a connected `Agent`.
-
-| TypeScript | Python | |
-| --- | --- | --- |
-| `model` | `model=` | `"provider/model-id"` from `GET /v1/models` |
-| `instructions` | `instructions=` | The system prompt |
-| `instructionsAppend` | `instructions_append=` | Text after the prompt, such as per-conversation context |
-| `tools` | `tools=` | Tools served from this process: `{ name: tool({...}) }`, or a list of `@tool` functions |
-| `mcp` | | An MCP server of yours to attach instead (`fromMcpServer`) |
-| `builtins` | `builtins=` | Tools camelRun answers itself: `web_fetch`, `web_search`, `x_search`, `schedule`, `ask_user`, `delegate`, `generate_image`, `agents`. See [Built-ins](/camelrun/tools#built-ins) |
-| `definition` | `definition=` | Make it from a definition (its model, prompt and tool sources) |
-| `thinkingLevel` | `thinking_level=` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
-| `maxOutputTokens`, `temperature` | `max_output_tokens=`, `temperature=` | The most the model writes in a response, and its sampling temperature (0 to 2; refused for a model or thinking level that takes none) |
-| `subject`, `context` | `subject=`, `context=` | Whom it acts for, and claims for its tools. Fixed at creation |
-| `keyScope`, `spendLimit`, `runLimits`, `modelHeaders` | `key_scope=`, `spend_limit=`, `run_limits=`, `model_headers=` | See [Models and keys](/camelrun/models-and-keys) |
-| `workspaceId` | `workspace_id=` | The [workspace](/camelrun/workspaces) it belongs to, or `null` for none. A new agent otherwise inherits its definition's; an upsert without it keeps the current one |
-| `mounts`, `fileTools` | `mounts=`, `file_tools=` | Its volumes (changed later only with `remount: true`), and whether it has file tools |
-| `codeMode` | `code_mode=` | `false`: no `js_exec`; the model calls every tool directly |
-| `delegate` | `delegate=` | Sub-agents it may hand tasks to (`{ agents, instructions?, maxDepth?, maxParallel? }`). See [Multi-agent](/camelrun/multi-agent) |
-| `mcpServers` | `mcp_servers=` | Remote MCP servers of its own, without a definition and without credentials. See [MCP servers](/camelrun/tools#mcp-servers) |
-| `subagents` | `subagents=` | Also deliver its sub-agents' progress, as events and stream parts |
-| `name` | `name=` | A label shown in the console |
-| `attach` | `attach=` | `false`: declare `tools` without serving them |
-| `takeover` | `takeover=` | Replace the process serving the tools now |
-| `onEvent`, `onInput`, `onError` | `on_event=`, `on_input=`, `on_error=` | Callbacks for events, inputs as they're asked, and connection errors |
-| | `initial_messages=`, `import_messages=` | The history it begins with, used only when it's made; or a conversation in Anthropic's or OpenAI's format, converted by camelRun (TypeScript: `runtime.createAgent({ initialMessages })`, `importMessages`). See [Bring in existing conversations](/camelrun/multi-user#bring-in-existing-conversations) |
-
-`agent.configHash` (Python `agent.config_hash`), from `upsert` and `get`, is a
-hash of the agent's configuration. An upsert that changes nothing returns the
-hash the agent has and doesn't count as an agent create. Every agent's hash is
-in `listAgents()`, so a deploy script can tell what changed. Compare it; never
-parse it.
-
-### `agents.get(keyOrId, config)`
-
-The existing agent with this key (or id), as it is. `upsert` sets an agent to
-the config it's given; `get` changes nothing, so use it where a process only
-runs or reads agents that another process configures.
-
-```ts
-const agent = await agents.get("support-triage");      // or its id
-```
-
-```python
-agent = await agents.get("support-triage")
-```
-
-It throws an `AgentError` with `status` 404 when no live agent has the key or
-id, and 409 `AGENT_KEYLESS` for an agent made without a key. It takes `tools`,
-the callbacks, `attach` and `takeover` as `upsert` does. Over REST,
-`GET /v1/agents/{keyOrId}/credentials` returns `{id, token, expiresAt}`, to
-your account's own credentials only (an API key, an OAuth grant, a console
-session). `agents.agent(session, { tools })` connects to an agent whose
-credentials (`{id, token}`) you hold, without changing it. Available from
-`@camelai/run` 0.14.0 and `camelai-run` 0.10.0.
-
-### `agent.fork(options)`
-
-A new agent made from this one: its configuration, a copy of its history and a
-fork of its workspace, each its own from then on.
-
-```ts
-const fork = await agent.fork({ key: "support-b", atMessage: 5 });
-await fork.run("Try the other approach");
-```
-
-```python
-fork = await agent.fork(key="support-b", at_message=5)
-```
-
-`atMessage` ends the copied history at a history index (that message and the
-tool results that answer it) or a request id (that run's whole turn); by
-default it ends with the last turn that finished, never mid-turn. Forking again
-with the same `key` returns the same fork, and `agents.get(key)` finds it.
-Without a key the fork lives a day (`ttlSeconds` changes that). `subject`,
-`context`, `instructionsAppend` (`instructions_append=`) and `modelHeaders` (`model_headers=`) are the fork's own
-instead of the source's. `fork.forkedFrom`
-(`forked_from`) is `{agentId, atMessage}`, and `agents.fork(id, options)` forks
-an agent by id. Available from `@camelai/run` 0.14.0 and `camelai-run` 0.10.0.
-
-### `agents.run(config)` and `agents.runs`
-
-A [stateless run](/camelrun/stateless-runs): a configuration and an input in, a
-`Run` out, nothing carried over and no agent made.
-
-```ts
-const run = await agents.run({ instructions: "Vote yes or no.", input: "Ship on Friday?", output: Vote });
-```
-
-```python
-run = await agents.run("Ship on Friday?", instructions="Vote yes or no.", output=Vote)
-```
-
-`config` takes an agent's configuration (`model`, `instructions`, `definition`,
-`builtins`, `delegate`, `mcpServers`, `thinkingLevel`, `maxOutputTokens`,
-`temperature`, `subject`, `context`, `workspaceId`, `keyScope`, `runLimits`,
-`modelHeaders`, `mounts`, `fileTools`, `codeMode`, `name`) and the run's own:
-`input`, `files`, `output`, `user`, `metadata`, `idempotencyKey`, `spendLimit`,
-`retentionSeconds`, `signal`, `throwOnError`, `traceparent`. Python takes
-snake_case keywords, `input` first. It resolves with a `Run` (no `inputs`).
-
-| `agents.runs.` | |
+| Method | Description |
 | --- | --- |
-| `create(config, { wait })` | Start one; resolves at once with its state, or with `wait` once it ends within it |
-| `get(id, { wait })` | The run, as it is or as it ended (`wait`: seconds, at most 25) |
-| `stream(config)` / `stream(id)` | A stream of its parts, `done` last; `result()` is the run |
-| `abort(id)` | Stop it: it ends `failed`, code `aborted` |
-| `delete(id)` | Delete it before its retention ends |
-| `messages(id)`, `events(id, { lastEventId })` | Its messages, and its raw event frames |
+| `agent.run<TOutput>(prompt, options?)` | Start a run and wait for completion (polls if still `queued`/`running`). Throws `CamelRunError` on `status === "failed"` unless `throwOnError: false`. |
+| `agent.submit<TOutput>(prompt, options?)` | Start a run with `wait: false` and return the `queued` `RunRecord` immediately. |
+| `agent.steer<TOutput>(prompt, options?)` | Send a mid-turn steer (`whileRunning: "steer"`). |
+| `agent.stream<TOutput>(prompt, options?)` | Returns an `AgentRunStream<TOutput>` async generator yielding `AgentEvent`s with a `.result: Promise<RunRecord<TOutput>>` property. |
+| `agent.getRun<TOutput>(runId)` | `GET /v2/agents/:id/runs/:runId` |
+| `agent.getRunByKey<TOutput>(idempotencyKey)` | `GET /v2/agents/:id/runs/:key?by=idempotency-key` |
+| `agent.abort({ keepQueued? })` | `POST /v2/agents/:id/abort` |
+| `agent.answerInput<TOutput>(inputId, { approved?, answer?, wait?, actor? })` | `POST /v2/agents/:id/inputs/:inputId` |
+| `agent.history({ after?, before?, limit? })` | `GET /v2/agents/:id/history` |
+| `agent.importV1History(input)` | `PUT /v2/agents/:id/history/import` (or `/import/chunk` when `appendAfter` is set) |
+| `agent.events({ after?, runId? })` | JSON event page (`GET /v2/agents/:id/events`) |
+| `agent.eventStream({ after?, runId?, signal? })` | Async generator over SSE (`Accept: text/event-stream`) |
+| `agent.compact({ summary?, keepLast? })` | `POST /v2/agents/:id/compact` |
+| `agent.resetContext({ summary?, keepLast? })` | `POST /v2/agents/:id/reset-context` |
+| `agent.fork({ key?, atSeq?, tools? })` | `POST /v2/agents/:id/fork` -> new `AgentHandle` |
+| `agent.schedules` | `create(input)`, `list()`, `delete(id)` |
+| `agent.runWorkflow<TResult>(code, { idempotencyKey?, wait? })` | `POST /v2/agents/:id/workflows` |
+| `agent.dream()` | `POST /v2/agents/:id/dream` |
+| `agent.attachTools(tools)` | Register or update local WebSocket tools on this handle |
+| `agent.ensureToolSession()` | Explicitly open the attached-tool WebSocket (`ToolSession`) |
+| `agent.onEvent(listener)` | Subscribe to live events arriving over the tool WebSocket (returns unsubscribe function) |
+| `agent.delete()` | Close local tool session and `DELETE /v2/agents/:id` |
+| `agent.close()` | Close local tool WebSocket without deleting the remote agent |
 
-### `Agent`
-
-| TypeScript | Python | |
-| --- | --- | --- |
-| `agent.id` | `agent.id` | `client_...`, safe to log and store |
-| `agent.run(text, options)` | `await agent.run(text, ...)` | Send a message and wait for the `Run` |
-| `agent.stream(text, options)` | `agent.stream(text, ...)` | The run as it happens: `for await` / `async for` over parts |
-| `agent.pendingInputs()` | `pending_inputs()` | Inputs waiting on people, each with `answer()` |
-| `agent.history()`, `historyPage({ before, limit })` | `history()`, `history_page(...)` | The whole history, or a page of whole turns |
-| `agent.send(text, options)`, `agent.wait(id)` | `send(text, ...)`, `wait(id)` | Send a message without waiting: resolves once camelRun has it, with `{id, state}`. `wait(id)` is its `Run` later, from this process or another. For work queues and webhooks |
-| `agent.steer(text, options)` | `steer(text, ...)` | Hand the running turn a message (else start one). Resolves at once with `{id, status: "accepted" \| "taken" \| "queued", steeredInto?}`; `wait: true` resolves with the run that took it |
-| `agent.configure({ model, instructions, thinkingLevel, tools, maxOutputTokens, temperature })` | `configure(...)` | Change it between runs; `null` (`None`) removes `maxOutputTokens` or `temperature` |
-| `agent.schedule({ text, inSeconds, at, everySeconds, calendar, email, history })` | `schedule(...)` | Wake it later, on a calendar, optionally emailing the reply; `schedules()`, `unschedule(id)`. See [Schedules](/camelrun/schedules) |
-| `agent.files` | `agent.files` | `list`, `download`, `upload`, `link` by the paths the agent sees |
-| `agent.abort({ queued })` | `abort(queued=)` | Stop its running turn and the runs queued behind it (each fails with code `cancelled`); `queued: "keep"` stops the running turn only. Resolves with `{aborted, cancelled}` |
-| `agent.fork({ key, name, atMessage })` | `fork(key=, name=, at_message=)` | A new agent with its configuration, a copy of its history and of its files. See [Forking](/camelrun/concepts#forking) |
-| `agent.delete()` | `delete()` | Delete it, its history and files |
-| `agent.close()` | `close()` | Close this process's connection |
-| `agent.client` | `agent.client` | The lower-level `AgentClient` |
-
-Run options for `run` and `stream`:
-
-| TypeScript | Python | |
-| --- | --- | --- |
-| `user` | `user=` | Who sent it: your user id, or `{ id, name, username }`. The model sees who; tools get `identity.actor` |
-| `files` | `files=` | Attachments, by bytes, path, `{ url }` or `{ path }` in the agent's mounts. Audio is transcribed for the model, and the text may then be `""`. See [Files](/camelrun/files) and [Voice and audio](/camelrun/voice) |
-| `metadata` | `metadata=` | Your own key-value data (16 strings); the model never sees it |
-| `idempotencyKey` | `idempotency_key=` | The run's id. The same key returns the same run |
-| `signal` | `timeout=` | Stop waiting; the run goes on |
-| `throwOnError` | `throw_on_error=` | `false` returns a failed run instead of throwing `RunError` |
-| `whileRunning` | `while_running=` | `"queue"` (default) or `"steer"` |
-| `spendLimit` | `spend_limit=` | `{usd}`: this run's own budget |
-| `runLimits` | `run_limits=` | `{maxResponses, maxSeconds}`: this run's own, lowering the agent's |
-| `allowDisconnected` | `allow_disconnected=` | Run even with nobody serving the agent's tools (else refused with `APPLICATION_NOT_CONNECTED`) |
-| `output` | `output=` | Structured output: a zod, TypeBox or JSON Schema (Python: a pydantic model class, or a JSON Schema dict) for an object. The answer is `run.output`. See [Structured output](/camelrun/structured-output) |
-| `traceparent` | `traceparent=` | A W3C trace context (`00-<trace-id>-<span-id>-<flags>`): with [trace export](/camelrun/observability) set, the run's spans continue your trace under that span. Not part of the run's idempotency |
-
-### `Run` and stream parts
-
-A `Run` is `{ id, status, text, output?, inputs, error, usage, files, toolErrors, toolCalls, sourceErrors, raw }`
-(Python: `tool_errors`, `tool_calls`, `source_errors`). `toolCalls` lists every
-tool call the run made, with `ok` or an error `code`, not their arguments or
-results (see [Run outcomes](/camelrun/events#run-outcomes)). A `delegate` call
-has its sub-agent's `agentId`, and `usage.subagentCostUsd` is what its
-sub-agents spent. `error` is `{ code, message, uncertain? }`. `output` is the
-answer of a run sent with `output`, typed by its schema (Python: an instance of
-the pydantic model). `status` is `completed`,
-`input_required` or `failed`. Each of `run.inputs` has `answer(value, { from })`
-and `decline({ from })` (Python: `answer(value, from_=)` and `decline(from_=)`),
-which resolve with the resumed run.
-
-| Part `type` | Fields |
-| --- | --- |
-| `text` | `text`: reply text as it's written |
-| `tool_call` | `id`, `name`, `arguments` |
-| `tool_result` | `id`, `name`, `output`, `isError` (Python `is_error`) |
-| `input_required` | `input`, with `answer()` |
-| `subagent_start`, `subagent_end` | With `subagents: true`: `toolCallId`, `agentId`, `name` at the start, `status` at the end |
-| `done` | `run`, always last |
-
-`run.toolCalls` names a call's tool `tool` and its id `toolCallId`. Stream parts
-carry the same values as `name` and `id`, and, from `@camelai/run` 0.14.0 and
-`camelai-run` 0.10.0, also as `tool` and `toolCallId` (Python `tool_call_id`).
-`name` and `id` stay. Every part but `done` has `raw`, the event it came from.
-Breaking out of the loop stops the reading, not the run.
-
-## Tools
-
-<CodeGroup>
-```ts TypeScript
-tool({ description, input: schema.Object({ ... }), execute: (args, context) => result,
-       timeoutMs?, needsApproval?, exposure? })
-```
-
-```python Python
-@tool(name=None, description=None, timeout=None, needs_approval=None, exposure=None)
-def my_tool(arg: str, context: ToolContext): ...
-```
-</CodeGroup>
-
-`exposure` is how the model may call the tool: `"direct"` (as a tool of its
-own), `"codemode"` (only from code in `js_exec`) or `"both"`. Left out, it's
-`both` when the agent's served tools number 10 or fewer, and `codemode` past that.
-
-| `context` (TypeScript) | Python | |
-| --- | --- | --- |
-| `idempotencyKey` | `idempotency_key` | The same for every attempt of this call |
-| `callId` | `call_id` | This attempt's id |
-| `toolCallId` | `tool_call_id` | The model's tool call |
-| `identity` | `identity` | Who the call is for: `user`, `subject`, `actor`, `tenant`, `agent`, `context`, `origin`, `approval`. See [Identity](/camelrun/tools#identity) |
-| `origin` | `origin` | Where the turn came from (a channel) |
-| `signal` | (task cancellation) | Aborted when camelRun cancels the call |
-| `progress(message)` | `progress(message, progress=, total=)` | Report progress; restarts the deadline |
-| `confirm`, `ask`, `requireUrl` | `confirm`, `ask`, `require_url` | Ask the user. See [Human input](/camelrun/human-input) |
-
-A tool of a definition's source may be sent the agent's files as URLs.
-`verifyFileUrl(url, { runtime, tenant?, agent?, issuer? })` (Python
-`await verify_file_url(url, runtime=, ...)`) checks one came from camelRun for
-the account and agent you expect and hasn't expired, and returns what it grants
-(`tenant`, `agent`, `tool`, `volume`, `path`, `agentPath`, `kind`, `exp` and
-more). It throws `RuntimeTokenError` otherwise.
-
-With several processes (web workers, task queues, serverless), serve tools over
-HTTP: see [Several processes, workers and deploys](/camelrun/tools#several-processes-workers-and-deploys).
-
-## The synchronous Python client
-
-`camelai_run.sync` has the SDK's names for code that isn't async: a script, a
-Django or Flask view, a Celery task. Calls return their answer; nothing is
-awaited.
-
-```python
-from camelai_run.sync import Agents
-
-with Agents() as agents:  # reads CAMELAI_API_KEY
-    agent = agents.upsert("support-triage", instructions="Be brief.")
-    run = agent.run("Summarize ticket 123", user="alice")
-    for part in agent.stream("And the next one?"):
-        if part.type == "text":
-            print(part.text, end="")
-    vote = agents.run("Ship on Friday?", instructions="Vote yes or no.", output=Vote)
-```
-
-- `Agents` has `upsert`, `get`, `fork`, `agent(session)`, `run` and `runs`
-  (stateless), and `close`. `Agent` has `run`, `stream`, `steer`, `history`,
-  `history_page`, `pending_inputs`, `configure`, `abort`, `fork`, `schedule`,
-  `files` and `delete`. Answer a run's inputs with `run.inputs[0].answer(...)`.
-- `AgentRuntime` has every call of the async one that is a single request
-  (definitions, providers, key scopes, tokens, usage, webhooks, `me`,
-  `browser_token`, runs, `telemetry`), and `wait_for_run` and `run_events`.
-- Handles hold no connection. `agent.run()` sends the message and asks for its
-  outcome; `agent.stream()` reads the agent's events while it reads the run.
-  `timeout=` (seconds) stops the wait, not the run.
-- It never serves tools, since that needs the agent's connection held. Serve
-  them over HTTP with `camelai_run.sync.serve_tools` (a WSGI app) and a
-  definition; see [Served tools](/camelrun/tools#served-tools). It also has
-  `verify_runtime_token`, `verify_file_url` and a `TestRuntime`.
-- Not here: `on_event`, `on_input`, volumes and `create_agent`. One `Agents` is
-  for one thread at a time; give each thread (or Celery worker) its own.
-
-## Errors
-
-- `AgentError` has `status` (HTTP, or 0), `code` (a stable name where camelRun
-  gives one: `APPLICATION_CONNECTED`, `APPLICATION_REPLACED`, `spend_limit` and
-  others), `requestId`, `uncertain` and `retryAfterMs` (Python `request_id`, and
-  `retry_after` in seconds). With `END_USER_CREDIT` (a 402) or
-  `end_user_credit` (a run), it also has `reason` (`balance`, `daily_limit` or
-  `bucket_limit`, listed in `CREDIT_REASONS`), `bucket` and `endUser` (Python
-  `end_user`). See [End-user credits](/camelrun/end-user-credits).
-- `endUserCredit(errorOrRun)` (Python `end_user_credit`) returns an end user's
-  credit refusal from a thrown error, a run or its error in one shape, else
-  undefined.
-- `RunError` is an `AgentError` for a failed run, with `run`. When a model call
-  failed it, `run.error` also has `errorClass` (`billing`, `rate_limit`,
-  `server`, `refusal`, `auth`, `timeout`, `other`), `providerStatus`,
-  `retryable` and `model`: branch on those, not the message. `run.servedModel`
-  (Python `run.served_model`) is the model that made its last response.
-
-The SDKs retry 429 and 503 (honoring `Retry-After`) and transient failures of
-idempotent requests. See [Errors](/camelrun/errors).
-
-## The lower-level API
-
-`Agents` and `Agent` are built on `AgentRuntime` and `AgentClient`, which stay
-available for code that needs the wire's shape: `agents.runtime`,
-`agent.client`, or `new AgentRuntime({ url, apiKey })` directly.
-
-| TypeScript | Python | |
-| --- | --- | --- |
-| `runtime.upsertAgent(key, options)` | `upsert_agent(key, ...)` | Upsert, returning credentials without connecting |
-| `runtime.connectAgent(session, { tools, attach, takeover })` | `connect_agent(...)` | Connect with stored credentials |
-| `runtime.createAgent({ tools, ttlSeconds, idempotencyKey, ... })` | `create_agent(tools=[...], ...)` | Provision and connect; with `idempotencyKey`, the same as an upsert |
-| `runtime.me()` | `me()` | Your `tenant` id and default model |
-| `runtime.listAgents()` | `list_agents()` | Every agent, with its `key` (`null` without one), `name`, `configHash`, `workspaceId`, `lastActiveAt` and `lastError`. See [Listing agents](#listing-agents) |
-| `runtime.upsertDefinition(key, input)` | `upsert_definition(key, ...)` | Definitions; also `createDefinition`, `updateDefinition`, `deleteDefinition` |
-| `runtime.setProvider(name, config)` | `set_provider(name, ...)` | A [custom provider](/camelrun/custom-models) |
-| `runtime.createVolume`, `volume(id)`, `mounts`, `setMounts` | `create_volume`, `volume(id)`, ... | Volumes and mounts |
-| `runtime.projects.create({ key, template })`, `project.publish` | `Projects(runtime).create(key, template=)`, `publish` | [Projects](/camelrun/projects): an agent builds in a keyed volume; your code checks and publishes versions |
-| `runtime.inbox(state)`, `toolSources(agentId)` | `inbox(state=)`, `tool_sources(agent_id)` | Inputs across all agents; an agent's tools |
-| `agents.endUsers.configure(...)`, `get`, `list`, `update`, `ledger`, `grant`, `refund`, `adjust` | `agents.end_users....` | Your users' credit, in micro-USD. See [End-user credits](/camelrun/end-user-credits) |
-| | `set_scope_key(...)`, `usage(days=)`, `tokens()`, `create_token(name)`, `create_webhook(...)`, `rotate_agent_credentials(agent_id)` | Key scopes, usage, API keys, webhooks and agent credentials (TypeScript: over REST) |
-| `client.prompt(text, options)`, `client.request(method, params)` | `prompt(text, ...)`, `request(...)` | A run's raw result, `{ reply, output, error, stopped, inputs, files, toolErrors, ... }`; any request |
-| `client.execute(code)` | `execute(code)` | Run code in the sandbox with the agent's tools, outside its history |
-| `client.waitForRequest(id)` | `wait_for_request(id)` | Wait for a request already sent, from any process |
-| `client.requestStatus(id, { wait })` | `request_status(id, wait=)` | A request's record; `wait` (seconds, at most 25) waits for it to settle first, with no stream connected |
-| `client.status()` | `status()` | Whether the agent is busy (`busy`, `activeRun`, `queuedRuns`) |
-| `client.setMetadata({ name, type })` | `set_metadata(name=, type=)` | Rename or regroup it, keeping its history |
-| `runtime.telemetry.set({ endpoint, headers, protocol, sampleRate, include })`, `get()`, `test()`, `clear()` | `await runtime.telemetry.set(endpoint, headers=, protocol=, sample_rate=, include_content=)`, `get()`, `test()`, `clear()` | [Trace export](/camelrun/observability): `set` changes only what it is given; `get` shows header names, never values; `test` sends one span now |
+## Local tools and SSE utilities
 
 ```ts
-await agents.runtime.telemetry.set({ endpoint: "https://api.smith.langchain.com/otel/v1/traces", headers: { "x-api-key": process.env.LANGSMITH_API_KEY! } });
-const { ok, traceId } = await agents.runtime.telemetry.test();
+import {
+  defineTool,
+  ToolSession,
+  buildAgentWsUrl,
+  parseSSE,
+  streamAgentEvents,
+  normalizeAgentEvent,
+  isTerminalAgentEvent,
+  CamelRunError,
+} from "@camelai/run";
 ```
 
-```python
-await agents.runtime.telemetry.set("https://api.smith.langchain.com/otel/v1/traces", headers={"x-api-key": os.environ["LANGSMITH_API_KEY"]})
-result = await agents.runtime.telemetry.test()
-```
-
-`client.prompt()` resolves with the run's raw result even when the model failed
-(`result.error`), and rejects only on a runtime error. Requests have no timeout
-unless you pass `timeoutMs` or `signal` (Python: `timeout`).
-
-### Listing agents
-
-`listAgents()` (`list_agents()`) returns every agent, as `GET /v1/agents` does
-without a `limit`. For an account with many, call the
-[REST API](/camelrun/api#list-agents) with filters and pages:
-
-- `limit` (1 to 200) returns a page by id. While more match, the response's
-  `X-Next-Cursor` header holds the cursor to pass as `cursor` for the next.
-- `workspaceId`: a workspace's agents, or `unassigned`.
-- `status`: `running` (loaded now), `failed` (a run failed in the last 24
-  hours), or `expiring` (has an `expiresAt`).
-- `subAgents`: `only` or `exclude`.
-- `q`: part of the name, key or id, ignoring case.
-
-Each agent also has `workspaceId`, `lastActiveAt` (when its latest run ended)
-and `lastError` (`{ at, class }` of its latest failed run: a class such as
-`model_error`, `spend_limit` or `aborted`, never the error's text; the run's
-outcome has the message).
-
-## Audio, voice and images
-
-| TypeScript | Python | |
-| --- | --- | --- |
-| `agents.transcriptions.create({ file \| url, language, prompt, keyScope })` | `transcriptions.create(file, language=, ...)` | Speech to text on its own: `{ text, language, durationSeconds, model, costUsd }`. Not retried, as each attempt is billed. See [Voice and audio](/camelrun/voice) |
-| `agents.voices.search({ provider, q?, category?, limit? })`, `get(provider, id)` | `voices.search(provider=, ...)`, `get(provider, id)` | Find voices; `get` checks a saved voice id (`usable`, `reason`) |
-| `agents.voice.create`, `get`, `list`, `update`, `end`, `stopSpeaking(id)` | `voice.create`, ..., `stop_speaking(id)` | Discord voice calls for your bot. See [Voice calls](/camelrun/voice-calls) |
-| `agents.images.generate(prompt, options)`, `edit(prompt, images, options)` | `images.generate(...)`, `edit(...)` | Make or edit images: `{ images, model, usage, costUsd }`. Not retried. See [Images](/camelrun/images) |
-
-```ts
-const { text } = await agents.transcriptions.create({ file: await readFile("voice.ogg"), language: "en" });
-const { images: [image], costUsd } = await agents.images.generate("A watercolor camel at dawn", { size: "1536x1024" });
-```
-
-```python
-result = await agents.transcriptions.create(Path("voice.ogg"), language="en")
-result = await agents.images.generate("A watercolor camel at dawn", size="1536x1024")
-```
-
-## Examples
-
-Both examples read `CAMELAI_API_KEY`:
-
-<AccordionGroup>
-  <Accordion title="A tool that needs approval">
-    ```ts
-    import { Agents, schema, tool } from "@camelai/run";
-
-    const agents = new Agents();
-    const agent = await agents.upsert("approval-example", {
-      model: "anthropic/claude-sonnet-5-5",
-      instructions: "You manage preview environments. Delete the ones you are asked to, with the tool.",
-      tools: {
-        delete_environment: tool({
-          description: "Delete a preview environment",
-          input: schema.Object({ name: schema.String() }),
-          needsApproval: true,
-          execute: ({ name }, context) => previews.delete(name, { idempotencyKey: context.idempotencyKey }),
-        }),
-      },
-    });
-
-    let run = await agent.run("Delete the preview environment pr-4312.", { user: "alice" });
-    while (run.status === "input_required") {
-      const input = run.inputs[0];
-      console.log(`waiting for ${input.kind}: ${input.message}`);
-      run = await input.answer(true, { from: "alice" });
-    }
-    console.log(run.text);
-    await agents.close();
-    ```
-  </Accordion>
-  <Accordion title="Files in and out">
-    ```ts
-    import { Agents } from "@camelai/run/node";
-
-    const agents = new Agents();
-    const agent = await agents.upsert("reporter", {
-      model: "anthropic/claude-sonnet-5-5",
-      instructions: "You are an analyst. Write reports to /workspace/out and present them with present_file.",
-    });
-    const run = await agent.run("Summarize this CSV into a report", { files: ["./sales.csv"] });
-    for (const file of run.files) {
-      const { data } = await agent.files.download(file.path);
-      console.log(file.path, data.byteLength);
-    }
-    await agents.close();
-    ```
-  </Accordion>
-</AccordionGroup>
+- `defineTool({ name, description, parameters, requiresApproval?, execute })`: Typed helper for creating local tools executed over `/v2/agents/:idOrKey/ws`.
+- `ToolSession`: Low-level WebSocket session manager used by `AgentHandle`.
+- `parseSSE` / `streamAgentEvents`: Zero-dependency SSE parser for streaming `Response.body` in Node, Bun, Deno, Workers, or browsers.
+- `CamelRunError`: Error subclass exposing `code`, `status`, and optional `run`.

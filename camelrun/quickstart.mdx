@@ -1,285 +1,192 @@
 ---
-title: 'camelRun quickstart: run your first AI agent'
+title: 'camelRun v2 quickstart: run your first AI agent'
 sidebarTitle: 'Quickstart'
-description: 'Run your first AI agent on camelRun with the TypeScript or Python SDK: it calls a tool in your own process and answers you.'
+description: 'Install @camelai/run, upsert a durable keyed agent with a local tool, stream a run, and call the /v2 REST API.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/quickstart.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/quickstart.md)
 
-<Tip>
-**Set up with your coding agent.** Paste this into Claude Code, Codex, Cursor
-or any coding agent. It asks you what the agent should do, installs the SDK,
-connects your account without pasting keys into chat, and runs your first
-agent.
+This guide gets a durable camelRun v2 agent running in a few minutes. Your tool runs inside your own process over a hibernatable WebSocket while camelRun executes the model loop, stores history, and manages retries.
 
-```text
-Read https://run.camelai.com/SKILL.md and set up camelRun in this project. Ask me what the agent should do.
+## Prerequisites
+
+- Node 22 or later, Bun, Deno, or Cloudflare Workers
+- A camelRun v2 tenant API key (`cr_live_<tenantId>.<id>_<secret>`)
+
+Export your API key and base URL:
+
+```bash
+export CAMELRUN_BASE_URL="https://run.camelai.com"
+export CAMELRUN_API_KEY="cr_live_..."
 ```
-</Tip>
 
-In five minutes you will have an agent that runs in camelRun, calls a tool in
-your own process, and answers you. camelRun keeps the model loop, the agent's
-history and its files. Your tools stay in your code, with your credentials.
+Keep tenant API keys on your server. Never embed them in browser code.
 
-## Credit
-
-Signing in to the [console](https://run.camelai.com/console) with GitHub or
-Google creates your account. GitHub accounts older than 30 days start with free
-credit. When the [Billing](https://run.camelai.com/console/billing) page offers
-it, everyone else (Google sign-ins, newer GitHub accounts) unlocks the same
-starting credit by verifying a card: the card is saved, not charged. Runs use
-credit even when you bring your own provider key.
-
-## Try it from your coding agent (no key)
-
-Connect the hosted MCP server and sign in. There is no key to create or copy.
+## Run your first agent with the TypeScript SDK
 
 <Steps>
-  <Step title="Add the camelRun MCP server">
-    <CodeGroup>
-    ```bash Claude Code
-    claude mcp add --transport http camelrun https://run.camelai.com/mcp
-    # then run /mcp in Claude Code and sign in with GitHub or Google
-    ```
-
-    ```bash Codex
-    codex mcp add camelrun --url https://run.camelai.com/mcp
-    codex mcp login camelrun
-    ```
-    </CodeGroup>
-
-    Cursor, VS Code and Claude: see [Connect your coding agent](/camelrun/cli#connect-your-coding-agent).
-  </Step>
-  <Step title="Ask for an agent">
-    ```text
-    Use the camelrun MCP server to create my first camelRun agent: ask me what it should do, create it, run it once, and show me its reply.
-    ```
-
-    Your agent appears under **Agents** in the
-    [console](https://run.camelai.com/console).
-  </Step>
-</Steps>
-
-## Build it into your app
-
-<Steps>
-  <Step title="Get an API key">
-    Sign in to the [console](https://run.camelai.com/console). Under
-    [**API keys**](https://run.camelai.com/console/tokens), create a key and
-    export it:
-
+  <Step title="Install @camelai/run">
     ```bash
-    export CAMELAI_API_KEY=art_...
-    ```
-
-    The key can create and control every agent in your account. Keep it on
-    your server and never ship it to a browser.
-  </Step>
-  <Step title="Install the SDK">
-    <CodeGroup>
-    ```bash TypeScript
-    # Node 22 or later (on Node 26: 26.5.1 or later), or Bun
     npm install @camelai/run
     ```
 
-    ```bash Python
-    # Python 3.11 or later
-    pip install camelai-run
-    ```
-    </CodeGroup>
+    `@camelai/run` v2 has zero runtime dependencies and uses standard `fetch` and `WebSocket`.
   </Step>
-  <Step title="Run an agent">
-    <CodeGroup>
+
+  <Step title="Create and run an agent">
+    Save this as `quickstart.mts`:
+
     ```ts quickstart.mts
-    import { Agents, schema, tool } from "@camelai/run";
+    import { CamelRun, defineTool } from "@camelai/run";
 
-    const agents = new Agents(); // reads CAMELAI_API_KEY
-
-    // A tool is an ordinary function. It runs here, in your process.
-    const weather = tool({
-      description: "Today's weather in a city",
-      input: schema.Object({ city: schema.String() }),
-      execute: ({ city }) => ({ city, forecast: "sunny", highC: 24 }),
+    const client = new CamelRun({
+      baseUrl: process.env.CAMELRUN_BASE_URL ?? "https://run.camelai.com",
+      apiKey: process.env.CAMELRUN_API_KEY!,
     });
 
-    // The same key is the same agent, with its history, every time you run this.
-    const agent = await agents.upsert("quickstart", {
+    const weather = defineTool({
+      name: "weather",
+      description: "Get today's weather for a city",
+      parameters: {
+        type: "object",
+        properties: {
+          city: { type: "string", description: "City name" },
+        },
+        required: ["city"],
+      },
+      execute: ({ city }: { city: string }) => ({
+        city,
+        forecast: "sunny",
+        highC: 24,
+      }),
+    });
+
+    // Upsert by key: running this script again reuses the same agent and history.
+    const agent = await client.agents.upsert("quickstart", {
       instructions: "You are a concise assistant.",
-      tools: { weather },
+      tools: [weather],
     });
 
     const run = await agent.run("Should I bring an umbrella in Lisbon today?");
     console.log(run.text);
 
-    await agents.close();
+    client.close();
     ```
 
-    ```python quickstart.py
-    import asyncio
-    from camelai_run import Agents, tool
+    Run it:
 
-    @tool
-    def weather(city: str) -> dict:
-        """Today's weather in a city"""
-        return {"city": city, "forecast": "sunny", "highC": 24}
-
-    async def main():
-        async with Agents() as agents:  # reads CAMELAI_API_KEY
-            agent = await agents.upsert(
-                "quickstart",
-                instructions="You are a concise assistant.",
-                tools=[weather],
-            )
-            run = await agent.run("Should I bring an umbrella in Lisbon today?")
-            print(run.text)
-
-    asyncio.run(main())
+    ```bash
+    npx tsx quickstart.mts
     ```
-    </CodeGroup>
+  </Step>
 
-    Run it with `npx tsx quickstart.mts` or `python quickstart.py`.
+  <Step title="Stream events live">
+    Use `agent.stream()` to receive `text_delta`, `tool_call_start`, `tool_call_end`, and terminal events over SSE, then await `stream.result` for the final `RunRecord`:
 
-    `.mts` makes the TypeScript an ES module, which top-level `await` needs; in
-    a project with `"type": "module"`, `.ts` works too. The Python SDK is
-    async; synchronous code (a script, a Django view, a Celery task) uses
-    `camelai_run.sync`, which has the same names without `await`. It doesn't
-    serve tools from your process, as this example does; see
-    [SDKs](/camelrun/sdks#the-synchronous-python-client).
+    ```ts
+    const stream = agent.stream("What about tomorrow?");
+    for await (const event of stream) {
+      if (event.type === "text_delta") {
+        const data = event.data as { delta?: string };
+        process.stdout.write(data.delta ?? "");
+      }
+      if (event.type === "tool_call_start") {
+        const data = event.data as { name?: string };
+        console.log(`\n[calling ${data.name}]`);
+      }
+    }
+    const finalRun = await stream.result;
+    console.log(`\nStatus: ${finalRun.status} | Cost: $${finalRun.usage.costUsd}`);
+    ```
   </Step>
 </Steps>
 
-The examples name no model, so the agent gets your account's default: the first
-of the platform's default models your account can use.
+## Choose a model
 
-### Choose a model (optional)
+When you omit `model`, camelRun uses the runtime default (`azure/gpt-6.2-sol`, also aliased as `camelrun/default`). You can inspect every model available to your tenant:
 
-List the models your account can use, then name one:
-
-<CodeGroup>
-```bash CLI
-npx -y @camelai/camelrun models --available
+```bash
+curl -s "$CAMELRUN_BASE_URL/v2/models?available=true" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq -r '.[].id'
 ```
 
-```bash curl
-curl -s "https://run.camelai.com/v1/models?available=true" \
-  -H "Authorization: Bearer $CAMELAI_API_KEY" | jq -r '.[].id'
-```
-</CodeGroup>
+Pass any model ID to `upsert`:
 
-<CodeGroup>
-```ts TypeScript
-const agent = await agents.upsert("quickstart", {
-  model: "<a model from the list>", // e.g. provider/model-id
+```ts
+const agent = await client.agents.upsert("quickstart", {
+  model: "openrouter/meta/muse-ember",
   instructions: "You are a concise assistant.",
-  tools: { weather },
+  tools: [weather],
 });
 ```
 
-```python Python
-agent = await agents.upsert(
-    "quickstart",
-    model="<a model from the list>",  # e.g. provider/model-id
-    instructions="You are a concise assistant.",
-    tools=[weather],
-)
-```
-</CodeGroup>
+To use your own OpenAI, Anthropic, Gemini, OpenRouter, Azure, or custom provider key, store it once with `PUT /v2/providers/:provider`. See [Models and keys](/camelrun/models-and-keys).
 
-If a run fails with code `model_key_missing`, the agent names a model your
-account has no key for, and the error says which key to set: pick a model from
-the list, leave `model` out, or add the provider's key under **Models & keys**.
+## Run with curl
 
-## With curl
-
-Without an SDK, an agent can't call tools in your process, but everything else
-works over REST. Create an agent with a first prompt, then poll the run:
+Every HTTP endpoint works directly with `curl` or any language's HTTP client. You can even create an agent and start its first run in a single `PUT /v2/agents/:key` call by including `prompt`:
 
 ```bash
-BASE=https://run.camelai.com; AUTH="Authorization: Bearer $CAMELAI_API_KEY"
+BASE="${CAMELRUN_BASE_URL:-https://run.camelai.com}"
+AUTH="Authorization: Bearer $CAMELRUN_API_KEY"
 
-# The Idempotency-Key is the agent's key: the same key is the same agent.
-CREATED=$(curl -s $BASE/v1/agents -H "$AUTH" -H "Content-Type: application/json" \
-  -H "Idempotency-Key: quickstart-curl" \
-  -d '{"systemPrompt": "You are a concise assistant.",
-       "prompt": {"text": "Write a haiku about durable agents."}}')
-AGENT=$(echo "$CREATED" | jq -r .id); REQ=$(echo "$CREATED" | jq -r .prompt.id)
-
-# ?wait=25 answers as soon as the run ends (or after 25 s, still running: ask again).
-until RUN=$(curl -s "$BASE/v1/agents/$AGENT/requests/$REQ?wait=25" -H "$AUTH") && jq -e '.state == "completed"' <<< "$RUN" > /dev/null; do :; done
-jq -r 'if .status == "failed" then "failed: \(.error)" else .outcome.result.reply end' <<< "$RUN"
+# Create (or update) a keyed agent and run a first prompt synchronously (wait defaults to true)
+curl -s -X PUT "$BASE/v2/agents/quickstart-curl" \
+  -H "$AUTH" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "instructions": "You are a concise assistant.",
+    "prompt": "Write a haiku about durable agents.",
+    "wait": true
+  }' | jq '{id, key, model, text: .run.text, status: .run.status}'
 ```
 
-Send later messages with `POST /v1/agents/{id}/prompt {"text": "..."}`, which
-answers `202` with the request to poll. See [REST API](/camelrun/api).
+Send a follow-up run on the same agent:
 
-## Stream the reply
-
-`run()` waits for the whole run. To show it as it happens, `stream()` yields
-text as the model writes it, each tool call and result, and the finished run
-last:
-
-<CodeGroup>
-```ts TypeScript
-for await (const part of agent.stream("And tomorrow?")) {
-  if (part.type === "text") process.stdout.write(part.text);
-  if (part.type === "tool_call") console.log(`\n[${part.name}(${JSON.stringify(part.arguments)})]`);
-  if (part.type === "done") console.log(`\n(${part.run.status})`);
-}
+```bash
+curl -s -X POST "$BASE/v2/agents/quickstart-curl/runs" \
+  -H "$AUTH" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prompt": "Now write one about Git-backed workspaces.",
+    "idempotencyKey": "haiku-2",
+    "wait": true
+  }' | jq '{id, status, text, usage}'
 ```
 
-```python Python
-stream = agent.stream("And tomorrow?")
-async for part in stream:
-    if part.type == "text":
-        print(part.text, end="", flush=True)
-    elif part.type == "tool_call":
-        print(f"\n[{part.name}({part.arguments})]")
-    elif part.type == "done":
-        print(f"\n({part.run.status})")
-run = await stream.result()  # the same run as "done" has, also after a stream that broke off
-```
-</CodeGroup>
+Stream events for an async run (`wait: false`) using SSE:
 
-The run's result is the source of truth, and the stream is for display. If a
-stream breaks, the run isn't lost: `run()` (or `stream.result()`) still
-resolves with it.
+```bash
+RUN_ID=$(curl -s -X POST "$BASE/v2/agents/quickstart-curl/runs" \
+  -H "$AUTH" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "Count to five slowly.", "wait": false}' | jq -r .id)
+
+curl -N "$BASE/v2/agents/quickstart-curl/events?after=0&runId=$RUN_ID" \
+  -H "$AUTH" \
+  -H "Accept: text/event-stream"
+```
 
 ## What just happened
 
-- `upsert("quickstart", ...)` made a keyed agent, or found the one from last
-  time and brought it to this configuration. It lives until you delete it, so
-  running the file again continues the same conversation.
-- Because the agent has `tools`, this process served them. camelRun called
-  `weather` here, over the connection the SDK holds. One process at a time
-  serves an agent's tools, and only while it runs. Serverless functions,
-  several web workers or task workers, and multi-user backends serve tools over
-  HTTP instead, which also keeps them working through deploys; see [Several
-  processes, workers and deploys](/camelrun/tools#several-processes-workers-and-deploys).
-- `run()` resolved with a `Run`: `status` (`completed`, `input_required` or
-  `failed`), `text`, `inputs`, `error`, `toolErrors` and `toolCalls` (Python
-  `tool_errors`, `tool_calls`). A failed run throws a `RunError` unless you pass
-  `throwOnError: false` (`throw_on_error=False`). A `completed` run can still
-  list tool errors, e.g. `connection_lost` when the process serving its tools
-  went away mid-call: check them.
-- `agents.close()` let the process exit. The agent stays in camelRun.
-
-One answer per input, with nothing to remember (classify, extract, vote)? Skip
-the agent: `await agents.run({ instructions, input, output })` is one call, and
-keeps nothing between runs. See [Stateless runs](/camelrun/stateless-runs).
+- `client.agents.upsert("quickstart", ...)` created a durable agent keyed by `"quickstart"` (or updated it if it already existed) and returned an `AgentHandle` carrying its `id` (`agt_...`), `key`, and scoped `agentToken` (`agt_tok_...`).
+- Because `weather` has an `execute` function, the SDK automatically opened a WebSocket to `/v2/agents/:idOrKey/ws`, registered `["weather"]`, executed the tool when the model called it, and returned the result.
+- `agent.run()` submitted the prompt with `wait: true` and returned a `RunRecord` containing `status`, `text`, `output`, `inputs`, `toolCalls`, `filesChanged`, `usage`, and `error`. If `status === "failed"`, `agent.run()` throws a `CamelRunError` unless you pass `{ throwOnError: false }`.
+- `client.close()` closed the local WebSocket cleanly while the agent remained stored in camelRun.
 
 ## Next steps
 
 <CardGroup cols={2}>
   <Card title="Concepts" icon="book" href="/camelrun/concepts">
-    Keyed agents, runs, events, and where tools run.
+    Learn about keyed agents, queue modes, steering, compaction, forking, and dreaming.
   </Card>
-  <Card title="Build a chat app" icon="browser" href="/camelrun/chat-app">
-    Put a streaming chat with each user's agent in your app.
+  <Card title="Files and CamelFS" icon="folder-git-2" href="/camelrun/files">
+    Attach Git-backed repositories, read and write files, and run bash in session VMs.
   </Card>
   <Card title="Tools" icon="wrench" href="/camelrun/tools">
-    Attached and served tools, identity, MCP and OpenAPI sources.
+    Compare local WebSocket tools, HTTP webhook tools, signed MCP servers, and built-ins.
   </Card>
-  <Card title="Production checklist" icon="list-checks" href="/camelrun/production">
-    What to check before you ship.
+  <Card title="Build a chat app" icon="messages-square" href="/camelrun/chat-app">
+    Stream live replies and handle human inputs in a web application.
   </Card>
 </CardGroup>

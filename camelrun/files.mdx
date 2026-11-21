@@ -1,212 +1,137 @@
 ---
-title: 'Agent files and shared volumes in camelRun'
-sidebarTitle: 'Files'
-description: 'Attach files to messages, read what a camelRun agent wrote, share volumes between agents, and sign download and upload links.'
+title: 'Files, CamelFS repositories, and session VMs in camelRun v2'
+sidebarTitle: 'Files and CamelFS'
+description: 'Store agent files in CamelFS Git-backed repositories (/v2/repos), attach pinned files to runs, and run persistent bash shells at /workspace.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/files.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/files.md)
 
-Every agent has files: its own workspace at `/workspace` by default, or the
-**volumes** you mount. Files you attach to a message land there, the model works
-on them with its file tools and with code, tools save their outputs there, and
-you read what the agent made by path. For a short tour of what an agent keeps,
-see [AI agent memory on camelRun](https://camelai.com/run/agent-memory).
+camelRun v2 replaces v1 mutable volumes and multi-path mounts (`/v1/volumes`, `/v1/agents/:id/mounts`) with **CamelFS**, a content-addressed Git-backed repository service at `/v2/repos`.
 
-## Attach files to a message
+Every agent binds to a single repository (`repoId`) and branch (`branch`, default `refs/heads/main`), mounted at `/workspace`. Every file edit, API write, and bash command produces an immutable commit SHA-256, giving you full history, checkpoints, instant forking, and restore.
 
-<CodeGroup>
-```ts TypeScript
-const run = await agent.run("What changed in Q3?", {
-  files: ["./q3.pdf", screenshotBytes, new File([csv], "data.csv"), { path: "/workspace/notes.md" }],
-});
-```
+## Create and bind a repository
 
-```python Python
-run = await agent.run(
-    "What changed in Q3?",
-    files=[Path("q3.pdf"), screenshot_bytes, {"name": "data.csv", "data": csv}, {"path": "/workspace/notes.md"}],
-)
-```
-</CodeGroup>
-
-A file is bytes, a `Blob` or `File`, `{name, data, contentType?}` (Python
-`{"name", "data", "content_type"?}`), a local path
-(from `@camelai/run/node` in TypeScript, or a `str` or `Path` in
-Python), or `{path}` for a file already in the agent's mounts. The SDKs upload
-each file first, to `uploads/<run id>/<name>`, then send the message referring
-to them by path, so a retried run never uploads twice.
-
-- At most 20 files per message, each at most 256 MiB.
-- Over REST, upload with `PUT /v1/agents/{id}/uploads/{requestId}/{name}`, then
-  send `POST /v1/agents/{id}/prompt {text, requestId, files: [{path}]}`. The
-  prompt also takes small files inline, `{name, data: <base64>, contentType?}`,
-  up to 4 MiB in all.
-
-## What the model sees
-
-The message carries a line per file, such as
-`[File /workspace/uploads/r1/q3.pdf (application/pdf, 2.1 MB)]`, and the file
-itself where the model can take it:
-
-| | Shown natively | Limits |
-| --- | --- | --- |
-| Images (PNG, JPEG, GIF, WebP) | Models with image input | 5 MiB and 8,000 px a side each |
-| PDFs | Anthropic, Google, OpenAI and OpenRouter models with image input | 16 MiB and 100 pages each |
-| Per model request | | The newest 100 images, up to 20 MiB as sent, and 24 MiB of PDFs shown. Older ones past that are named only |
-
-An image goes to the model at most 1,568 px a side. A larger one is scaled down
-in the request, keeping its shape (the file itself is unchanged), so a
-conversation with many images stays within every provider's limits. One that
-can't be scaled down is named, with why, instead.
-
-Audio is transcribed when it is attached, and the model reads the transcript
-(see [Voice and audio](/camelrun/voice)). Anything else is only named, and the
-model reads it with its file tools. The history keeps a reference to each
-file's content, never its bytes, so a file changed or deleted later still reads
-as it was when attached.
-
-## The agent's file tools
-
-`read`, `write`, `edit`, `ls`, `glob` and `grep` work on mount paths such as
-`/workspace/notes.md`. `read` shows an image or PDF to a model that can view
-it. camelRun remembers which version of each file the agent last read or wrote,
-so a `write` or `edit` of a file someone else changed since then fails ("changed
-since you last read it; read it again") and the model reads again. The model
-never sees version numbers. Pass `fileTools: false` (in a definition, or when
-the agent is made) to leave the tools out.
-
-Code in `js_exec` has `fs` over the same mounts:
-
-```js
-const csv = await fs.readFile("/workspace/data.csv", { encoding: "utf8" });
-await fs.writeFile("/workspace/out/chart.png", png, { contentType: "image/png" });
-await fs.stat("/workspace/out/chart.png");  // {path, type, size, updatedAt, contentType}
-await fs.list("/workspace/out");
-```
-
-One `fs` call moves at most about 700 KiB. Read larger files in windows with
-`tools.read({ path, offset, encoding: "base64" })`.
-
-## Files out
-
-A run lists what it wrote in `run.files` (`[{path, version, size, contentType}]`,
-up to 100). The files the model handed over with `present_file` (with a
-caption, up to 20) are in `run.raw.presented`, and each is also a
-`file_presented` event as soon as it is presented, with a signed download `url`.
-
-<CodeGroup>
-```ts TypeScript
-const { data, contentType } = await agent.files.download("/workspace/out/chart.png");
-const listing = await agent.files.list({ path: "/workspace/out" });
-const link = await agent.files.link("/workspace/out/report.pdf", { expiresIn: 3600 });
-await agent.files.upload("/workspace/in/config.json", JSON.stringify(config));
-```
-
-```python Python
-file = await agent.files.download("/workspace/out/chart.png")  # .data, .content_type
-listing = await agent.files.list(path="/workspace/out")
-link = await agent.files.link("/workspace/out/report.pdf", expires_in=3600)
-await agent.files.upload("/workspace/in/config.json", json.dumps(config))
-```
-</CodeGroup>
-
-Tools from a definition's sources take the agent's files as `{"$file": path}`,
-and their file outputs are saved to the workspace. See
-[Tools](/camelrun/tools).
-
-## Volumes
-
-A volume is a shared file tree. Without `mounts`, each agent gets its own
-workspace volume at `/workspace`. Mount the same volume in several agents to
-share files, read-only or read-write:
+Create a repository and attach it when upserting an agent:
 
 ```ts
-const docs = await agents.runtime.createVolume({ name: "shared docs" });
-await agents.runtime.volume(docs.id).write("handbook.md", handbook);
-const agent = await agents.upsert("support", {
-  mounts: [{ volumeId: docs.id, path: "/docs", mode: "ro" }],
-  // ...
+const repo = await client.repos.create({ name: "support-kb" });
+
+await client.repos.write(repo.repoId, {
+  message: "seed initial docs",
+  puts: [
+    { path: "README.md", content: "# Support Knowledge Base\n" },
+    { path: "faq/billing.md", content: "Refunds are processed within 5 business days.\n" },
+  ],
+});
+
+const agent = await client.agents.upsert("support-agent", {
+  instructions: "Answer questions using the repository files in /workspace.",
+  builtins: ["files", "bash"],
+  repoId: repo.repoId,
+  branch: "refs/heads/main",
 });
 ```
 
-- Mounts are `{volumeId, path, mode: "ro" | "rw", subpath?, notify?}`, at most
-  16 per agent. `notify` prompts the agent (about a second after, coalesced)
-  when others change files under the mount. Only your own volumes can be
-  mounted. An agent's mounts are set when it is made: an upsert with other
-  mounts is a 409, unless it sends `remount: true`, which sets them between its
-  turns.
-- `PUT /v1/agents/{id}/mounts` replaces them during a turn too. The change
-  applies at the agent's next tool call; a call under way keeps the mounts it
-  began with. A removed volume is refused, a read-only one is read-only, and
-  one added or swapped in is there at its path.
-- The agent's own workspace stays at `/workspace`, after the mounts you give.
-  `{workspace: true}` among them puts it at that position, `{workspace: false}`
-  leaves it out, and a mount you give at `/workspace` takes its place. The first
-  mount is where relative paths resolve. `{workspace: true, path: "/scratch"}`
-  mounts the workspace elsewhere, for example beside a project volume:
-  `[{volumeId: project, path: "/workspace", mode: "rw"}, {workspace: true, path: "/scratch"}]`.
-- Attachments are saved under `uploads/<request>/` in the agent's own
-  workspace, tool file outputs under `tool-outputs/`, and the model keeps
-  scratch files in `tmp/`. Without the workspace, they go to a read-write
-  `/workspace`, else the first read-write mount; an agent with none can't take
-  attachments or tool files.
-- An agent's own workspace is deleted with the agent. Volumes it only mounted
-  stay.
-- `createVolume({ name }, { idempotencyKey })` (Python
-  `create_volume(name=…, idempotency_key=…)`) makes a volume once per key, for a
-  day: a retry, or another process, gets the same volume.
-- `volume.write(path, data, { version })` writes only if nobody changed the file
-  since that version (`0` means it must not exist yet). Volumes also have
-  `read`, `list`, `remove` and `changes(since, { prefix? })`, and
-  `runtime.volumes(ids)` reads up to 50 volumes' `seq` (and files and bytes) in
-  one request, to see which changed.
-- `volume.readAll({ prefix?, glob?, snapshot? })` (Python `read_all`) reads
-  every matching file with its contents in one request, as the volume was at one
-  `seq`: `{seq, files: [{path, size, version, contentType, sha256, text | data}]}`.
-  Use it to check or publish what an agent wrote. At most 1,000 files and 16 MiB
-  a read. REST: `GET /v1/volumes/{id}/files?content=true&prefix=…`.
-- `volume.archive({ snapshot?, path?, glob? })` (`GET /v1/volumes/{id}/archive`)
-  streams the files as a tar.gz, at most 10,000 files and 1 GiB.
-- A volume suits up to about 100,000 files. Uploads may take 15 minutes.
+- If you omit `repoId` when upserting an agent, camelRun provisions a dedicated repository on demand when the agent first uses file or bash tools, or when you call `PUT /v2/agents/:idOrKey/repo`.
+- Each agent binds one `(repoId, branch)` pair. Forking an agent (`POST /v2/agents/:idOrKey/fork`) automatically forks its CamelFS lineage so both agents diverge independently while sharing content-addressed objects.
 
-For an agent that builds something your application publishes (a bot, a site,
-a report), a volume per project plus a publish step built on snapshots is the
-pattern: see [Projects](/camelrun/projects).
+## Repository API (`/v2/repos`)
 
-## Snapshots
+All repository endpoints require a tenant API key (`cr_live_...`).
 
-- `volume.snapshot()` and `volume.fork({ snapshot })` copy metadata only: a fork
-  shares its source's content and diverges independently. `read`, `list` and
-  `readAll` take `{ snapshot }` to read a snapshot as it was.
-- `volume.restore(snapshot)` (`POST /v1/volumes/{id}/restore {snapshot}`) makes
-  the volume as the snapshot was, in place, in one write that agents mounting it
-  see. It answers `{snapshot, seq, written, removed}`, and the snapshot stays.
-- A volume keeps 100 snapshots. A pinned one (`snapshot({ pinned: true })`, or
-  `updateSnapshot(id, { pinned })`) is kept until unpinned and counts against
-  10,000 pinned snapshots instead. Deleting it takes unpinning first, or
-  `deleteSnapshot(id, { force: true })`.
-- Snapshots take `labels`, your own string map (16 at most), and
-  `snapshots({ labels })` (`?label=key:value`) lists those that have them.
-- `volume.snapshot({ files })` makes a snapshot of the files you give (path to
-  text or bytes; 1,000 files and 16 MiB at most) instead of the volume, which it
-  leaves untouched: for bringing in versions kept elsewhere. Its answer has each
-  file's `sha256`.
-- Deleting a volume deletes all its snapshots, pinned ones too.
+| Method and path | SDK method | Purpose |
+| --- | --- | --- |
+| `POST /v2/repos` | `client.repos.create({ name? })` | Create a new repository (`{ repoId, name, lineage, defaultRef, commit }`) |
+| `GET /v2/repos` | `client.repos.list()` | List all repositories for the tenant |
+| `GET /v2/repos/:repoId` | `client.repos.get(repoId)` | Get repository metadata and current `refs` (including active leases) |
+| `DELETE /v2/repos/:repoId` | `client.repos.delete(repoId)` | Stop active VMs on the repo and delete it |
+| `GET /v2/repos/:repoId/files?path=&at=&offset=&limit=` | `client.repos.read(repoId, { path, at?, offset?, limit? })` | Read one file (UTF-8 `content` or `base64` for binary files) at a ref or commit |
+| `GET /v2/repos/:repoId/read-all?at=&path=` | (REST) | Read all files under an optional prefix at one consistent commit (up to 1,000 files and 16 MiB total) |
+| `POST /v2/repos/:repoId/write` | `client.repos.write(repoId, input)` | Atomic multi-file `puts`, `deletes`, and `moves` producing a new commit |
+| `GET /v2/repos/:repoId/ls?at=&path=&recursive=&glob=` | `client.repos.ls(repoId, opts)` | List files and directories (`recursive=1` by default, pass `recursive=0` for shallow) |
+| `POST /v2/repos/:repoId/grep` | `client.repos.grep(repoId, { pattern, at?, pathPrefix?, maxMatches? })` | Regex search across repository files |
+| `GET /v2/repos/:repoId/history?ref=&limit=` | `client.repos.history(repoId, { ref?, limit? })` | List recent commits (`commit`, `tree`, `parents`, `author`, `message`, `createdAt`) |
+| `POST /v2/repos/:repoId/fork` | (REST) | Fork a repository into a new independent repository (`{ name?, sourceRef?, atCommit? }`) |
+| `POST /v2/repos/:repoId/restore` | `client.repos.restore(repoId, { targetCommit, ref?, message? })` | Restore a branch to a previous commit SHA |
+| `PUT /v2/agents/:idOrKey/repo` | (REST) | Ensure an agent has a provisioned repository and return `{ repoId, lineage, branch }` |
 
-Deleted files, volumes and snapshots stop being stored and billed about a day
-after nothing refers to them. A file an agent was sent or shown stays until the
-agent is deleted, since its history refers to it. Storage is billed per
-GB-month: see [Pricing](/camelrun/pricing).
+### Atomic writes and optimistic concurrency
 
-## Signed links
+`POST /v2/repos/:repoId/write` commits multiple file puts, deletes, and moves in a single transaction:
 
-`agent.files.link(path, options)` or `volume.link(path, options)` returns
-`{url, expiresAt}`: a URL that downloads (`GET`) or uploads (`PUT`, with
-`maxBytes` and `contentType`) that one file without a token, so a browser or
-another service moves the bytes directly. Links last 15 minutes by default and
-at most 24 hours, and can't be revoked sooner. Downloads take `Range`.
+```ts
+const write = await client.repos.write(repo.repoId, {
+  ref: "refs/heads/main",
+  expectedCommit: repo.commit, // optional compare-and-swap check
+  author: "app:deploy",
+  message: "update config and remove legacy file",
+  puts: [
+    { path: "config.json", content: JSON.stringify({ env: "prod" }, null, 2) },
+    { path: "assets/logo.png", base64: pngBase64 },
+  ],
+  deletes: ["old-config.json"],
+  moves: [{ from: "draft.md", to: "published.md" }],
+});
+console.log(write.commit, write.changed);
+```
 
-From your server, `POST /v1/agents/{id}/links {path, method?, expiresIn?, maxBytes?, contentType?}`
-signs a link by the path the agent sees (`/workspace/report.pdf`), and
-`POST /v1/volumes/{id}/links` by a volume's own path. Both answer
-`{url, method, path, expiresAt}`.
+- Pass `expectedCommit` to prevent conflicting overwrites (a mismatch returns a conflict error).
+- If an agent currently holds a live session VM lease on `(lineage, ref)`, writes with the matching `holder` apply directly into the running VM's `/workspace` and commit the updated tree. Writes from a different holder return `409 ref_leased`.
+
+## Attach files to a run
+
+In camelRun v2, attachments are immutable references to files already committed to the agent's repository. Write the file first with `repos.write`, then pass its `path`, resulting `commit` SHA-256, and `contentType` in `files`:
+
+```ts
+const written = await client.repos.write(agent.repoId!, {
+  message: "attach screenshot",
+  puts: [{ path: "uploads/error.png", base64: screenshotBase64 }],
+});
+
+const run = await agent.run("What is wrong in this screenshot?", {
+  files: [
+    {
+      path: "uploads/error.png",
+      commit: written.commit,
+      contentType: "image/png",
+    },
+  ],
+});
+```
+
+Attachment rules and limits:
+
+- Up to **20 files** per run (`413 attachment_count`).
+- Attachments require `whileRunning: "queue"` (cannot be sent on a `steer`) and an agent with a configured repository (`400 invalid_attachments`).
+- Each file is verified at its pinned `commit` before the run starts. History retains the pinned `(path, commit, contentType)` reference so later overwrites or deletes never alter earlier turns.
+- **Images (`image/png`, `image/jpeg`, `image/gif`, `image/webp`)** are passed natively to vision-capable models. Images larger than `3.75 MiB` (up to `32 MiB`) are automatically scaled down to fit within `1,568 px` per side for model input while the original bytes stay untouched in the repo.
+- Across a single model request, camelRun includes the newest images up to **40 images** (90 for Anthropic) and **20 MiB** of base64 payload. Older images beyond that budget remain readable by the agent using `read_file` or `view_image` with their pinned `commit`.
+- Non-image files are referenced in the prompt with their path, commit, media type, and byte size so the agent can inspect them with `read_file`.
+
+## Agent built-in file tools (`builtins: ["files"]`)
+
+Enabling the `files` built-in suite gives the agent direct Git-backed workspace tools without needing a VM:
+
+| Tool | Purpose |
+| --- | --- |
+| `read_file` | Read a file from the repo (supports optional `at` ref/commit, `offset`, and `limit`) |
+| `view_image` | Inspect a PNG, JPEG, GIF, or WebP in the repo as a visual image (supports optional `at` ref/commit) |
+| `write_file` | Create or overwrite a file and commit it |
+| `edit_file` | Replace an exact string occurrence (`oldString` -> `newString`, optional `replaceAll`) |
+| `list_files` | List files and directories with optional `path`, `recursive`, and `glob` |
+| `grep_files` | Search repository files with a regular expression (`pattern`, `pathPrefix`, `maxMatches`) |
+| `delete_file` | Delete a file and commit the removal |
+| `repo_checkpoint` | Create a named checkpoint ref at the current branch head commit |
+| `repo_restore` | Restore the branch to a target commit SHA |
+| `repo_history` | List recent commits on the current branch |
+
+## Persistent bash session VMs (`builtins: ["bash"]`)
+
+Enabling the `bash` built-in suite gives the agent a persistent Linux session VM mounted over its repository at `/workspace`:
+
+- **One VM per `(lineage, ref)`**: Shell state (`cwd` and exported environment variables) persists across `bash` calls during a session.
+- **Lazy FUSE + OverlayFS**: On Firecracker hosts, the VM boots with a read-only FUSE lowerdir that lazily fetches immutable blobs on demand under a writable `overlayfs` at `/workspace`.
+- **Atomic post-command commits**: After every `bash` command finishes, `camelfsd` scans only changed files in the overlay upperdir and commits them atomically back to the branch. Changed paths are reported in `run.filesChanged`.
+- **Metered execution**: Active execution time is recorded in `run.usage.vmMs` and billed at `$0.05` per 1,000 VM seconds.
+- **Seamless coexistence**: File tools (`write_file`, `edit_file`, `delete_file`) and `bash` share the same agent lease so they never conflict during a turn.

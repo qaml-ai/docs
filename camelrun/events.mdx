@@ -1,161 +1,98 @@
 ---
-title: 'camelRun event stream reference'
-sidebarTitle: 'Events'
-description: 'camelRun''s event stream: endpoints, cursors, frames, event types and run outcomes, for following an agent''s work as it happens.'
+title: 'Events, SSE streaming, and WebSockets in camelRun v2'
+sidebarTitle: 'Events and streaming'
+description: 'Stream live camelRun v2 agent events over SSE (?after=...&follow=1), poll JSON events, or connect over the hibernatable /ws WebSocket.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/events.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/events.md)
 
-An agent's event stream says what it is doing as it does it: text as the model
-writes it, tool calls and their progress, questions it waits on, and files it
-presents. Use it for display. **A run's result is the source of truth; events
-are for display.** A stream can drop events (a restart, a slow reader, a frame
-too large), and the SDKs settle every run from its outcome, never from its
-events.
+Every camelRun v2 agent maintains a monotonically ordered SQLite event log (`seq = 1, 2, 3, ...`). You can read it over Server-Sent Events (SSE), JSON polling, or a hibernatable WebSocket.
 
-## Read the stream
+## SSE streaming (`GET /v2/agents/:idOrKey/events`)
 
-| Endpoint | Token | Mode |
-| --- | --- | --- |
-| `GET /v1/agents/{id}/events` | An API key, or a [browser token](/camelrun/browser) | Read-only watcher |
-| `GET /clients/{id}/events` | The agent's own token (the SDKs) | The application's connection, which also carries tool calls to the application |
+Send `Accept: text/event-stream` to open an SSE stream. Auth can be sent via `Authorization: Bearer <token>` or `?token=<token>` (useful for browser `EventSource`).
 
-| Option | |
-| --- | --- |
-| `Last-Event-ID: <cursor>` | Resume after this event id |
-| `?snapshot=1` | Where the stream can't replay what you missed, send a `snapshot` of the running turn first instead of a 409. Watchers get one by default |
-| `?poll=1&wait=N` | Answer once, as JSON (`{cursor, events: [{id, data}]}`), instead of streaming. `wait` is at most 25 seconds. For clients that can't hold a stream open |
-
-The response is `text/event-stream`. Each frame is `data:` JSON, and most have
-an `id:` line, the cursor. A `: heartbeat` comment arrives about every 5
-seconds, so a stream silent for much longer is dead: reconnect with the last
-cursor.
-
-```text
-event: ready
-data: {"version":5,"agentId":"client_...","connection":"..."}
-
-id: 1727520000000123
-data: {"type":"event","requestId":"8c1...","event":{"type":"agent_start"}}
+```bash
+curl -N "https://run.camelai.com/v2/agents/support-42/events?after=0&follow=1" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Accept: text/event-stream"
 ```
 
-camelRun buffers each agent's last 512 events (at most 2 MiB) for replay. A
-cursor behind that gets a snapshot, or `409 REPLAY_GAP` without one. Nothing
-durable is lost in a gap, only display events; recover settled outcomes from
-`GET /v1/agents/{id}/state` and `/history`.
+Query parameters and headers:
 
-## Frames
-
-| Frame | |
+| Parameter / Header | Behavior |
 | --- | --- |
-| `{"type": "event", "requestId", "event"}` | One event. `requestId` is the run it belongs to |
-| `{"type": "response", "id", "outcome"}` | A request settled. See [Run outcomes](#run-outcomes) |
-| `{"type": "snapshot", "cursor", "requestId", "turn"}` | The running turn, sent in place of what couldn't be replayed: `messages` it finished and the `partial` message streaming now |
+| `after` (or `Last-Event-ID` header) | Non-negative integer sequence cursor. Replays stored events with `seq > after` before switching to live events. `Last-Event-ID` takes precedence over `after`. |
+| `runId` | Optional filter to stream only events for one run. When `runId` is set, the stream closes automatically after a terminal event (`run_completed`, `run_failed`, `run_cancelled`, or `input_required`) or immediately after replay if the run already settled. |
+| `follow=1` | Keep the stream open across runs when `runId` is not set, even while the agent is idle. Without `follow=1`, an idle agent replays stored events and closes. |
+
+### Wire format
+
+Each SSE event has `id`, `event`, and `data`:
+
+```text
+: connected
+
+id: 14
+event: text_delta
+data: {"seq":14,"runId":"run_abc123","type":"text_delta","data":{"delta":"Hello","step":0},"createdAt":1763760000123}
+
+: heartbeat
+```
+
+- Heartbeat comments (`: heartbeat`) are emitted every 10 seconds while idle.
+- If the upstream Durable Object socket closes (for example during a Worker deploy or idle hibernation), the SSE stream closes cleanly so `EventSource` or your client can reconnect with `Last-Event-ID` without missing events.
+
+## JSON polling (`GET /v2/agents/:idOrKey/events`)
+
+Without `Accept: text/event-stream`, the endpoint returns a JSON page:
+
+```bash
+# Fetch the current high-water cursor without replaying old events
+curl -s "https://run.camelai.com/v2/agents/support-42/events?after=latest" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+# { "events": [], "nextAfter": 42 }
+
+# Poll events after seq 42
+curl -s "https://run.camelai.com/v2/agents/support-42/events?after=42" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+# { "events": [...], "nextAfter": 47 }
+```
+
+## Hibernatable WebSocket (`GET /v2/agents/:idOrKey/ws`)
+
+Connect to `wss://run.camelai.com/v2/agents/:idOrKey/ws?token=<bearer>` (or with an `Authorization: Bearer ...` header).
+
+Server-to-client frames:
+
+- Live agent events: `{ "type": "event", "seq": 14, "runId": "run_...", "event": { "type": "text_delta", "data": {...}, "createdAt": ... } }`
+- Tool registration acknowledgement: `{ "type": "tools_registered", "tools": ["lookupOrder"] }`
+- Attached tool call request: `{ "type": "tool_call", "callId": "call_...", "name": "lookupOrder", "args": { ... } }`
+- Pong: `{ "type": "pong", "ts": 1763760000000 }`
+
+Client-to-server frames:
+
+- Register local tools: `{ "type": "register_tools", "tools": ["lookupOrder"] }`
+- Return local tool result: `{ "type": "tool_result", "callId": "call_...", "result": { ... }, "error": null }`
+- Keepalive ping: `{ "type": "ping" }`
 
 ## Event types
 
-New types may be added, so ignore ones you don't know.
-
-### Runs and messages
-
-| Type | When |
+| Event `type` | Emitted when |
 | --- | --- |
-| `turn_opened` | A model run begins. `index` is where its first message will sit in history |
-| `agent_start`, `agent_end` | The model loop starts and ends |
-| `turn_start`, `turn_end` | A model round (one response and its tool calls) starts and ends |
-| `message_start` | A message begins: the user's, an assistant response, or a tool result |
-| `message_update` | The streaming assistant message grew. Carries only the delta, in `assistantMessageEvent` |
-| `message_end` | A message finished, as history keeps it |
-| `message_retracted` | A response was taken back (before a retry, or a compaction on overflow), and the message at `index` is gone |
-| `event_omitted` | An event was too large for the stream (over 1.1 MB). `was` is its type; read the message from history |
-
-`assistantMessageEvent.type` is `text_delta` for reply text, `thinking_delta`
-for reasoning, and `toolcall_delta` for a tool call's arguments as partial JSON,
-each with its `start` and `end`. Fold deltas into the message from its
-`message_start`; `@camelai/run/watch` does this for you.
-
-### Tools, people and the runtime
-
-| Type | When |
-| --- | --- |
-| `tool_execution_start` | A tool call starts: `toolCallId`, `toolName`, `args` |
-| `tool_execution_update` | A tool reported progress (`partialResult`), at most every 250 ms per call |
-| `tool_execution_end` | A tool call finished: `result`, `isError` |
-| `output` | An `execute` request's code printed `text` |
-| `file_presented` | The agent presented a file, with a signed download `url` |
-| `input_required` | The turn waits on a person. `input` has `id`, `kind` (`question`, `approval`, `form` or `url`), `message`, `detail` and `expiresAt` |
-| `input_resolved` | An input settled: `answered`, `declined`, `cancelled`, `expired` or `superseded` |
-
-### Sub-agents
-
-See [Multi-agent](/camelrun/multi-agent). These events reach only streams that ask for them (`?subagents=1`, or `subagents: true` in the SDKs).
-
-| Type | When |
-| --- | --- |
-| `subagent_start` | A `delegate` call started its sub-agent: `toolCallId`, `agentId`, `requestId`, `name`, `depth` |
-| `subagent_event` | One of the sub-agent's events (`event`), its streamed text left out; a grandchild's arrive nested in its parent's |
-| `subagent_end` | The sub-agent's run ended (`status`: `completed`, `input_required`, `failed`; `error?`), or its parent stopped waiting |
-| `subagent_message` | A background sub-agent messaged its parent (`send_message` to `"parent"`): `agentId`, `name`, `text` |
-| `subagent_progress` | The sub-agent's latest progress report (`report_progress`), status only, which starts no turn: `toolCallId`, `agentId`, `name`, `text`, `background?` (`true` for a `spawn_agent` child; a `delegate` child's is also its call's `tool_execution_update`) |
-
-### The runtime
-
-| Type | When |
-| --- | --- |
-| `auto_retry_start`, `auto_retry_end` | A transient provider failure (overload, rate limit, 5xx, dropped stream) is being retried |
-| `model_stream_stalled` | The model's stream went quiet (`phase`: `first_token` or `idle`), so camelRun ended the request and retries it |
-| `steer_taken` | A prompt sent with `whileRunning: "steer"` was read by the running turn `steeredInto` |
-| `run_cancelled` | A run queued behind the running one was cancelled by a stop before it began |
-| `compaction_start`, `compaction_end` | The conversation is being summarized to fit the model's context. `background: true` means it runs outside any run, and nothing waits for it |
-| `turn_resumed` | The turn continues elsewhere, with unresolved tool calls marked unknown. With `handoff`, nothing was lost: it moved at a step boundary during a deploy |
-| `turn_recovered` | camelRun restarted during a turn; unresolved tool calls were marked unknown |
-
-## Run outcomes
-
-A prompt's `outcome.result`, from a `response` frame or
-`GET /v1/agents/{id}/requests/{requestId}`:
-
-| Field | |
-| --- | --- |
-| `reply` | The final assistant message's text |
-| `output` | A prompt sent with `output`: the answer, which fits its schema. See [Structured output](/camelrun/structured-output) |
-| `replyIndex` | That message's index in the agent's history |
-| `messages` | How many messages the history holds after the run |
-| `error` | The model's error (a provider refusal after retries), or `null` |
-| `code` | A stable name for `error`, where there is one: `model_key_missing` (no key for the agent's model), `model_key_invalid` (the provider refused the key), `output_missing` (a structured run ended without its output), `model_stream_stalled` (the model stopped answering, past every retry), `aborted` (the agent was stopped during the run), `cancelled` (a stop cancelled it before it began), `resume_limit`, `spend_limit`, `turn_limit`, `end_user_credit` |
-| `stopped` | Why the run stopped early: `input_required`, `spend_limit` or `turn_limit` (its [run limits](/camelrun/models-and-keys)), with the reason in `error` |
-| `inputs` | When `stopped` is `input_required`, the pending inputs |
-| `files` | Files the run wrote (at most 100) |
-| `presented` | Files the run presented (at most 20) |
-| `toolErrors` | Tool calls that didn't complete. See [Tool errors](/camelrun/errors#tool-errors) |
-| `toolCalls` | Every tool call the run made, in order, the first 100: `{tool, toolCallId?, innerCallId?, ok, code?, agentId?}`; `agentId` is the sub-agent a `delegate` call ran. A call from `js_exec`'s code has js_exec's `toolCallId` and its own `innerCallId`; `js_exec` itself isn't listed. When `ok` is false, `code` is a `toolErrors` code, `tool_error` (the tool answered with an error), `input_required` (it waits on a person; the run that resumes it lists it again) or `aborted`. Arguments and results are left out: read them from history by `toolCallId` |
-| `sourceErrors` | Tool sources (MCP servers, OpenAPI specs) that couldn't be listed |
-| `usage` | What its model responses used: `{responses, input, output, cacheRead, cacheWrite, costUsd}`, plus `subagentCostUsd` (what its sub-agents spent) and `imageCostUsd` (what its `generate_image` calls cost) when there are any |
-
-`outcome.error` without a `result` means camelRun couldn't carry the request
-out, and `uncertain: true` means a restart cut it short so nobody can tell
-whether its work took effect. An ended request record (`state: "completed"`)
-also puts `status` (`completed`, `input_required` or `failed`), `error` and
-`stopped` on top, so a failed run reads as failed without looking inside
-`result`.
-`GET /v1/agents/{id}/requests/{requestId}?wait=25` waits for a running request
-(up to 25 seconds): it answers as soon as the request settles, or when the wait
-ends with it still `running`, so you can ask again.
-
-A steered prompt's request completes as soon as the running turn reads its
-message, with `{steeredInto}` as its result; the turn's own request has the
-turn's outcome.
-
-The SDKs turn this into a typed `Run`: `status` (`completed`, `input_required`
-or `failed`), `text`, `output`, `inputs`, `error`, `files`, `toolErrors`,
-`toolCalls` and `sourceErrors`. A browser token never sees a run's result,
-`toolCalls` included: only whether and why it stopped.
-
-## Webhook events
-
-Your [webhook](/camelrun/webhooks) endpoints receive a different set of signed
-events: `run.started`, `run.completed`, `run.failed`, `input.requested`,
-`input.resolved`, `usage.recorded`, the `voice.*` events of
-[voice calls](/camelrun/voice-calls), and the `end_user.*` balance events of
-[end-user credits](/camelrun/end-user-credits). See
-[Webhooks](/camelrun/webhooks#events) for each one's fields.
+| `run_queued` | A run is enqueued (`runId`, `queueMode`) |
+| `run_started` | A run begins executing |
+| `text_delta` | Model streams a text chunk (`delta`, `step`) |
+| `tool_call_start` | A tool call begins executing |
+| `tool_call_end` | A tool call finishes with result or error |
+| `steer_applied` | A mid-turn `whileRunning: "steer"` message is injected (`steerId`, `text`) |
+| `input_required` | Run pauses for human approval, `ask_human`, or signed MCP elicitation |
+| `input_resolved` | A pending input is answered or denied (`id`, `status`) |
+| `run_resumed` | A paused `input_required` run resumes execution |
+| `run_completed` | Run finishes (`text`, `output`, `usage`, `filesChanged`) |
+| `run_failed` | Run fails (`error: { code, message }`) |
+| `run_cancelled` | Run is aborted or cancelled |
+| `context_compacted` | Conversation history is compacted into a summary |
+| `context_reset` | Active context is reset via `/reset-context` (`upToSeq`) |
+| `dream_completed` | Memory consolidation writes `/workspace/MEMORY.md` |
+| `message_start` / `message_end` | Turn message boundaries (emitted on legacy-compatible runs) |

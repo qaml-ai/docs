@@ -1,97 +1,43 @@
 ---
-title: 'camelRun production checklist for AI agent apps'
+title: 'camelRun v2 production checklist for AI agent apps'
 sidebarTitle: 'Production checklist'
-description: 'What to check before you ship an AI agent app on camelRun: keys and access, agents, tools, runs and operations.'
+description: 'Operational checklist before shipping a camelRun v2 app: keys and tokens, spendLimitUsd, idempotency, signed MCP tools, webhooks, and CamelFS.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/production.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/production.md)
 
-Before you ship an application on camelRun, check each of these.
+Review these checks before launching an application backed by camelRun v2.
 
-## Keys and access
+## Keys, tokens, and identity
 
-- Your API key is only on your servers, in a secret store, never in a browser,
-  a mobile app or a repository. Browsers get [browser tokens](/camelrun/browser),
-  minted per user after your own access checks.
-- An agent's token (`agent.session.token`) is secret too. You rarely need it:
-  upsert by key instead. The SDKs keep it out of logs and JSON; don't print it
-  yourself.
-- Tools authorize every call as `context.identity.user` within
-  `identity.context`, never from ids in the model's arguments. See
-  [Identity](/camelrun/tools#identity). `subject` and `context` are set when
-  the agent is made.
-- Served tools verify camelRun's token (`serveTools`, `serve_tools` and
-  `runtimeAuth` do) with `tenant` set to your own tenant, so another account's
-  agents can't act as your users.
-- Behind a TLS-terminating proxy, pass `origin` to `nodeListener` so tokens are
-  checked against your public URL (or `trustProxy: true`, only where the proxy
-  overwrites `X-Forwarded-*`). Test with `testRuntime()`.
+- **Keep tenant keys (`cr_live_...`) on your server.** Never ship a tenant API key to browsers or mobile clients.
+- **Create separate API tokens per service or environment** with `POST /v2/tokens` so you can revoke one service (`DELETE /v2/tokens/:id`) without rotating others.
+- **Use scoped agent tokens (`agt_tok_...`) carefully.** An agent token can run, stream, and read history for that single agent, and cannot delete it or answer signed MCP inputs or actor-bound inputs.
+- **Verify signed MCP JWTs properly.** For MCP servers with `auth: { type: "runtime" }`, verify the Ed25519 signature against `GET /v2/.well-known/jwks.json`, check `iss`, `aud`, `tenant`, `agent`, `sub`, `ctx`, and `act`, and enforce your own authorization checks before mutating data.
+- **Never trust model arguments for tenant or user IDs.** Always read user identity from the verified runtime JWT (`sub`, `act`, `ctx`), never from tool input parameters.
 
-## Agents
+## Runs, retries, and spend protection
 
-- Agents are keyed by your ids (`upsert("user-123", ...)`), so any process finds
-  them and a retry never makes a second one. Keyed agents live until deleted:
-  delete the ones you no longer need (`agent.delete()`), for example when the
-  user or thread is deleted.
-- Configuration lives in one place: the `upsert` call, or a definition with
-  `apply: "all"` to roll changes out. Fields fixed at creation (`subject`,
-  `context`, `definition`, `mounts`) are a 409 if they change. Handle that as
-  "delete and recreate" only where you mean it; mounts change with
-  `remount: true`.
-- You pick a model your account has a key for, and set `spendLimit` on agents
-  that act for untrusted users. To charge each user for what their agents
-  spend, use [end-user credits](/camelrun/end-user-credits).
-- Agents are grouped in [workspaces](/camelrun/workspaces) if you want usage
-  per project or use case.
+- **Always pass `idempotencyKey` on `POST /v2/agents/:idOrKey/runs`.** Retrying a timed-out HTTP request with the same key returns the existing run instead of double-billing or duplicating turns.
+- **Set both agent-level and per-run `spendLimitUsd`.** Remember that per-run `spendLimitUsd` requires `whileRunning: "queue"` (never `"steer"`).
+- **Use `PATCH /v2/agents/:idOrKey/model` and `PATCH /v2/agents/:idOrKey/spend-limit`** for compare-and-swap updates when switching models or budgets on live agents.
+- **Pass `actor` on multi-user runs.** This binds pending inputs to that actor (`403 input_actor_mismatch` for anyone else) and includes `act` in signed MCP tool JWTs.
+- **Monitor `busyAgents` and balance.** Poll `GET /v2/me` or `GET /v2/billing` and alert before reaching `concurrencyLimit` or low `balanceUsd`.
 
-## Tools
+## Tools and deployment topology
 
-- Every tool with side effects passes `context.idempotencyKey` to what it calls,
-  so a retried or re-run call acts once.
-- Long tools set `timeoutMs` and report `context.progress()`. Nothing relies on
-  a call finishing within the default 15 seconds.
-- Tools that ask a person (`needsApproval`, `context.confirm` or `ask`) ask
-  before they act, because everything before an ask runs again once answered.
-- Where tools run matches how you deploy. A long-lived process attaches them;
-  serverless or several instances serve them over HTTP. Agents woken by
-  schedules, channels or webhooks use served tools, or nobody may be there to
-  answer (`toolErrors` with `not_connected`). A run with nobody serving
-  attached tools is refused (`APPLICATION_NOT_CONNECTED`) unless it passes
-  `allowDisconnected`.
-- Exactly one process attaches an agent's tools. Others run it with
-  `attach: false`, or without tools. A process that loses them
-  (`APPLICATION_REPLACED` on `onError`) keeps running the agent without them.
+- **Prefer HTTP webhook tools or signed MCP servers in production web apps.** Local WebSocket tools (`defineTool`) require a live process connected to `/v2/agents/:idOrKey/ws` and time out after 30 seconds. HTTP webhook tools and MCP servers survive rolling deploys, autoscaling, and scheduled wake-ups.
+- **Handle tool idempotency.** Signed MCP `tools/call` requests include `_meta["agent-runtime/idempotencyKey"]` which stays identical across human-approval resumes. Key side effects (payments, emails, deploys) by it.
+- **Configure `requiresApproval: true` or MCP `agent-runtime/approval`** on destructive actions.
 
-## Runs
+## Files and CamelFS
 
-- You reply to users from the run's result (`run.text`), not from the event
-  stream. The stream is for display.
-- Failures are handled: `run()` throws `RunError` (with `code`, and `uncertain`
-  when a restart cut the run short), and `run.toolErrors` lists tool calls that
-  didn't complete.
-- Runs that wait on people are shown to someone who can answer, or answered from
-  your inbox (`agents.runtime.inbox("pending")` and the `input.requested`
-  webhook). An input no one answers in 15 minutes (the default) is answered by the runtime, never approved, and the run goes on.
-- Retries reuse the run's `idempotencyKey`, so a request retried after a timeout
-  finds the same run instead of starting another.
-- Waits have a bound where your caller needs one (`signal`, Python
-  `timeout=`), knowing the run goes on. `agent.abort()` stops it.
-- `onEvent` handlers are quick or queue their work. They run in order, apart
-  from the connection, and their errors go to `onError`.
+- **Use `expectedCommit` on concurrent `POST /v2/repos/:repoId/write` calls** to avoid clobbering edits.
+- **Pin attachments by commit.** Always write user uploads with `POST /v2/repos/:repoId/write` and pass `{ path, commit, contentType }` in `files`.
+- **Use `repo_checkpoint` or record commit SHAs** before risky agent runs so you can roll back with `POST /v2/repos/:repoId/restore`.
 
-## Operations
+## Webhooks and streaming
 
-- Your process closes its agents on shutdown, on SIGTERM (`await agents.close()`,
-  or `await using`). It finishes the tool calls it is running, hands new ones
-  to the next process and releases the agents' tools, so a deploy loses no
-  call. A rolling deploy starts the new process with `takeover: true`. See
-  [Several processes, workers and deploys](/camelrun/tools#several-processes-workers-and-deploys).
-- You register a [webhook](/camelrun/webhooks) endpoint for `run.failed` and
-  `input.requested` (and `usage.recorded` to meter spend), verify signatures,
-  dedupe by event `id`, and answer within 10 seconds.
-- To trace runs in your own backend, you set [trace export](/camelrun/observability)
-  (`PUT /v1/telemetry`), pass `traceparent` from your request's span, send a
-  test span, and decide deliberately whether to include content.
-- You handle 429 and 503 by waiting `Retry-After` (the SDKs retry them), and
-  know the [limits](/camelrun/limits) your workload approaches.
-- Serverless: prefer served tools.
+- **Verify `X-CamelRun-Signature` on every webhook.** Check both the HMAC-SHA256 digest over `${timestamp}.${rawBody}` and timestamp freshness before processing. See [Webhooks](/camelrun/webhooks).
+- **Use `Last-Event-ID` or `?after=<seq>&follow=1` on SSE reconnects** so browser or backend consumers resume cleanly when a stream closes on deploy or idle disconnect.
+- **Treat `RunRecord` as the source of truth.** Use SSE events for live progress UI, and read `GET /v2/agents/:idOrKey/runs/:runId` or `run.completed` webhooks for durable state transitions.

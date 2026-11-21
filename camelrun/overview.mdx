@@ -1,173 +1,79 @@
 ---
-title: 'camelRun: the hosted, open-source AI agent runtime'
+title: 'camelRun v2: durable AI agent runtime and CamelFS'
 sidebarTitle: 'Overview'
-description: 'camelRun hosts durable AI agents: your tools stay in your code, and it runs the model loop, keeps history and files, and wakes agents when work arrives.'
+description: 'camelRun v2 hosts durable keyed AI agents on Cloudflare Durable Objects with CamelFS git-backed repositories, session VMs, MCP tools, and streaming.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/overview.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/overview.md)
 
-<Tip>
-**Set up with your coding agent.** Paste this into Claude Code, Codex, Cursor
-or any coding agent. It asks you what the agent should do, installs the SDK,
-connects your account without pasting keys into chat, and runs your first
-agent.
-
-```text
-Read https://run.camelai.com/SKILL.md and set up camelRun in this project. Ask me what the agent should do.
-```
-</Tip>
+camelRun v2 is camelAI's durable AI agent runtime served at `https://run.camelai.com/v2`. You define an agent by key, give it instructions, built-in suites, MCP servers, HTTP webhook tools, or local tools served over a hibernatable WebSocket. camelRun runs the model loop, stores conversation history and Git-backed workspace files in CamelFS, compacts long contexts, executes bash inside persistent session VMs, and wakes agents on schedules or inbound channels.
 
 <Note>
-**Self-host it.** The runtime is open source and runs anywhere with Docker: one
-container and Postgres. See [Self-hosting](/camelrun/self-hosting).
+**Upgrading from camelRun v1?** camelRun v2 replaces `/v1/*` with `/v2/*`, replaces mutable volumes and mounts with CamelFS git-backed repositories (`/v2/repos`), and moves end-user credit enforcement to your application with per-run and per-agent `spendLimitUsd`. See [Migrating from v1 to v2](/camelrun/v1-to-v2).
 </Note>
 
-camelRun is camelAI's hosted agent runtime. You define an agent's tools in your
-own code with the TypeScript or Python SDK, or serve them over HTTP. camelRun
-runs the model loop, keeps each agent's history and files, compacts long
-conversations, runs model-written code in a sandbox, and wakes agents when there
-is work. Most agents are asleep at any moment and cost only storage while they
-are. For what camelRun is for and what it costs, see
-[AI agent hosting with camelRun](https://camelai.com/run). To compare it with
-other managed agent platforms, read [managed agents
-compared](https://camelai.com/run/vs).
-
-<CodeGroup>
 ```ts TypeScript
-import { Agents } from "@camelai/run";
+import { CamelRun, defineTool } from "@camelai/run";
 
-const agents = new Agents(); // reads CAMELAI_API_KEY
-const agent = await agents.upsert("support-triage", {
-  instructions: "Be concise.",
+const client = new CamelRun({
+  baseUrl: "https://run.camelai.com",
+  apiKey: process.env.CAMELRUN_API_KEY!,
 });
-console.log((await agent.run("Which tickets look urgent?")).text);
-await agents.close();
+
+const lookupOrder = defineTool({
+  name: "lookupOrder",
+  description: "Look up an order by ID",
+  parameters: {
+    type: "object",
+    properties: { orderId: { type: "string" } },
+    required: ["orderId"],
+  },
+  execute: ({ orderId }) => ({ orderId, status: "shipped" }),
+});
+
+const agent = await client.agents.upsert("support-triage", {
+  instructions: "Be concise.",
+  tools: [lookupOrder],
+});
+
+const run = await agent.run("What is the status of order ORD-42?");
+console.log(run.text);
+client.close();
 ```
-
-```python Python
-import asyncio
-from camelai_run import Agents
-
-async def main():
-    async with Agents() as agents:  # reads CAMELAI_API_KEY
-        agent = await agents.upsert("support-triage", instructions="Be concise.")
-        print((await agent.run("Which tickets look urgent?")).text)
-
-asyncio.run(main())
-```
-</CodeGroup>
 
 | | |
 | --- | --- |
-| **API** | `https://run.camelai.com/v1` |
-| **Console** | [run.camelai.com/console](https://run.camelai.com/console) |
-| **OpenAPI spec** | [`/v1/openapi.json`](https://run.camelai.com/v1/openapi.json) |
-| **Docs for agents** | [`/llms.txt`](https://run.camelai.com/llms.txt) |
-| **Source** | [github.com/qaml-ai/run](https://github.com/qaml-ai/run) |
-
-## Connect your coding agent
-
-The hosted MCP server at `https://run.camelai.com/mcp` needs no API key: sign
-in with GitHub or Google when your client asks, which creates your account.
-GitHub accounts older than 30 days start with free credit; when the
-[Billing](https://run.camelai.com/console/billing) page offers it, everyone else
-can unlock it by verifying a card (no charge).
-
-<Tabs>
-  <Tab title="Claude Code">
-    ```bash
-    claude mcp add --transport http camelrun https://run.camelai.com/mcp
-    # Then run /mcp in Claude Code to sign in. Or skip signing in with a key from your environment:
-    claude mcp add --scope project --transport http camelrun https://run.camelai.com/mcp \
-      --header 'Authorization: Bearer ${CAMELAI_API_KEY}'
-    ```
-
-    The single quotes keep `${CAMELAI_API_KEY}` as written: the project's
-    `.mcp.json` names the variable, and Claude Code reads its value from the
-    environment. Never write a key's value into an MCP config; they are often
-    committed.
-  </Tab>
-  <Tab title="Codex">
-    ```bash
-    codex mcp add camelrun --url https://run.camelai.com/mcp
-    codex mcp login camelrun
-    ```
-  </Tab>
-  <Tab title="Cursor">
-    <a href="cursor://anysphere.cursor-deeplink/mcp/install?name=camelrun&config=eyJ1cmwiOiJodHRwczovL3J1bi5jYW1lbGFpLmNvbS9tY3AifQ==">Add camelRun to Cursor</a>,
-    or add it to `.cursor/mcp.json`:
-
-    ```json
-    { "mcpServers": { "camelrun": { "url": "https://run.camelai.com/mcp" } } }
-    ```
-  </Tab>
-  <Tab title="VS Code">
-    [Add camelRun to VS Code](https://vscode.dev/redirect/mcp/install?name=camelrun&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Frun.camelai.com%2Fmcp%22%7D),
-    then start the server and sign in when VS Code asks.
-  </Tab>
-  <Tab title="Claude">
-    In claude.ai or the desktop app, go to **Settings**, then **Connectors**,
-    then **Add custom connector**, and enter
-    `https://run.camelai.com/mcp`.
-  </Tab>
-</Tabs>
+| **API base** | `https://run.camelai.com/v2` |
+| **Health check** | `GET /v2/health` |
+| **JWKS (runtime tool auth)** | `GET /v2/.well-known/jwks.json` |
+| **TypeScript SDK** | `@camelai/run` (`2.0.0`, zero dependencies) |
 
 ## What you get
 
 <CardGroup cols={2}>
-  <Card title="Durable, keyed agents" icon="database">
-    The same key is the same agent, with its history and files, from any
-    process, until you delete it.
+  <Card title="Durable keyed agents" icon="database" href="/camelrun/concepts">
+    Upsert an agent by key with `PUT /v2/agents/:key`. History, schedules, pending inputs, and configuration persist until you delete it.
   </Card>
-  <Card title="Tools in your code" icon="wrench">
-    Tools run in your process or on your HTTPS endpoint, with your credentials.
-    MCP servers and OpenAPI specs work too.
+  <Card title="CamelFS repositories and session VMs" icon="folder-git-2" href="/camelrun/files">
+    Every agent can bind a Git-backed repository at `/workspace` with atomic commits, branches, checkpoints, restore, and persistent bash VMs.
   </Card>
-  <Card title="People in the loop" icon="user-check">
-    Approvals, questions and forms suspend a run for days, then resume it where
-    it stopped.
+  <Card title="Tools anywhere" icon="wrench" href="/camelrun/tools">
+    Run tools locally over a hibernatable WebSocket, behind HTTP webhooks, via signed MCP servers with runtime JWTs, or with built-in suites.
   </Card>
-  <Card title="Chat UI in minutes" icon="messages-square">
-    React components, and bindings for Vue, Svelte and Solid, stream an agent
-    into your app without exposing your API key.
+  <Card title="People in the loop" icon="user-check" href="/camelrun/human-input">
+    Pause runs on `ask_human`, tool approvals, or signed MCP form and URL elicitations, then resume from any process.
   </Card>
-  <Card title="Channels" icon="plug">
-    Slack, Telegram, GitHub, email and signed webhooks from other services
-    can start and talk to agents.
+  <Card title="Replay workflows and delegation" icon="git-branch" href="/camelrun/workflows">
+    Delegate work to child agents or run deterministic replay-cached JavaScript workflows with `wf.agent`, `wf.parallel`, and `wf.bash`.
   </Card>
-  <Card title="Agents as MCP servers" icon="plug-zap" href="/camelrun/mcp-server">
-    Every agent is an MCP server, so Claude, Cursor or any MCP client can
-    message it.
+  <Card title="Schedules and dreaming" icon="calendar-clock" href="/camelrun/schedules">
+    Wake agents on intervals or cron expressions, and consolidate long-term memory into `/workspace/MEMORY.md` while idle.
   </Card>
-  <Card title="Any model" icon="brain" href="/camelrun/models-and-keys">
-    Pick from the catalog, bring your own provider keys, or add a model server
-    of your own.
+  <Card title="Stateless runs and decisions" icon="zap" href="/camelrun/stateless-runs">
+    Run one-shot prompts at `POST /v2/runs` or classify inputs into calibrated probabilities with `POST /v2/decisions`.
   </Card>
-  <Card title="Scheduled agents and email reports" icon="calendar-clock" href="/camelrun/schedules">
-    Wake an agent daily or on weekdays at a local time, and email its report.
-  </Card>
-  <Card title="Stateless runs" icon="zap" href="/camelrun/stateless-runs">
-    One call for one answer: classify, extract or judge, with no agent kept.
-  </Card>
-  <Card title="Workspaces" icon="boxes" href="/camelrun/workspaces">
-    Group agents and definitions by project, and see model and tool spend for
-    each.
-  </Card>
-  <Card title="Computers" icon="monitor" href="/camelrun/computers">
-    Give an agent a Linux computer or a remote browser from Modal, Daytona,
-    E2B, Browserbase and more, or your own through Cloudflare Tunnel.
-  </Card>
-  <Card title="Projects" icon="hammer" href="/camelrun/projects">
-    An agent builds a bot, site or report; your app checks and publishes its
-    versions.
-  </Card>
-  <Card title="Voice and images" icon="mic" href="/camelrun/voice">
-    Audio in messages is transcribed for the model, agents talk in Discord
-    voice calls, and they make and edit images.
-  </Card>
-  <Card title="End-user credits" icon="coins" href="/camelrun/end-user-credits">
-    Charge your own users for what their agents spend, with balances and daily
-    allowances per person.
+  <Card title="Channels, voice, media, and webhooks" icon="radio" href="/camelrun/channels">
+    Route Slack, email, and HTTP channels to thread-keyed agents, run realtime voice calls and sessions, render SVGs, and verify signed webhooks.
   </Card>
 </CardGroup>
 
@@ -175,33 +81,15 @@ can unlock it by verifying a card (no charge).
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/camelrun/quickstart">
-    An agent that calls a tool in your process, in five minutes.
+    Install `@camelai/run`, upsert a keyed agent with a local tool, and stream its response.
   </Card>
-  <Card title="Build a chat app" icon="browser" href="/camelrun/chat-app">
-    A streaming chat with your users' agents, from one command.
+  <Card title="Build a chat app" icon="messages-square" href="/camelrun/chat-app">
+    Stream runs into your UI over SSE or WebSocket without exposing your tenant API key.
   </Card>
-  <Card title="Concepts" icon="book" href="/camelrun/concepts">
-    Keyed agents, runs, events, and where tools run.
+  <Card title="Files and CamelFS" icon="folder-git-2" href="/camelrun/files">
+    Work with Git-backed repositories, commits, attachments, and persistent bash sessions.
   </Card>
-  <Card title="CLI and MCP server" icon="terminal" href="/camelrun/cli">
-    Deploy and manage agents from a terminal, or from a coding agent.
+  <Card title="REST and WebSocket API" icon="code" href="/camelrun/api">
+    Complete reference for every `/v2/*` endpoint and WebSocket frame.
   </Card>
 </CardGroup>
-
-## Packages
-
-| Package | |
-| --- | --- |
-| `@camelai/run` (npm) | TypeScript SDK: Node 22+ (on Node 26, 26.5.1 or later), Bun, Deno, Cloudflare Workers |
-| `camelai-run` (PyPI) | Python SDK: Python 3.11+ |
-| `@camelai/run-react` | Chat components and hooks. Vue, Svelte and Solid bindings are `@camelai/run-vue`, `-svelte` and `-solid` |
-| `@camelai/create-run-app` | `npm create @camelai/run-app` scaffolds a Next.js chat app |
-| `@camelai/camelrun` | The `camelrun` CLI and local MCP server |
-
-## Licensing
-
-The camelRun runtime is licensed under the GNU AGPL-3.0. The SDKs, frontend
-packages, CLI and examples are MIT, so you can use them in any application.
-Commercial licenses for the runtime are available: contact us through
-[camelai.com](https://camelai.com). See [Self-hosting](/camelrun/self-hosting)
-to run the runtime yourself.

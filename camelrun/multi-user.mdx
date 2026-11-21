@@ -1,155 +1,73 @@
 ---
-title: 'Multi-tenant AI agents: one per user with camelRun'
-sidebarTitle: 'Many users'
-description: 'Build multi-tenant AI agents on camelRun: an agent per user or conversation, tools that know whom each call is for, and per-user limits and keys.'
+title: 'Multi-user apps on camelRun v2: identity, actors, key scopes, and spend caps'
+sidebarTitle: 'Multi-user apps'
+description: 'Isolate users in a multi-tenant app on camelRun v2 using keyed agents, toolIdentity, run actors, per-user keyScopes, and spendLimitUsd.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/multi-user.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/multi-user.md)
 
-Most applications give each user, or each conversation, an agent of its own,
-and serve every agent's tools from one backend. This page puts the pieces
-together: keys, identity, served tools, and per-user limits and keys.
+When your application serves many end users on one camelRun v2 tenant, combine five primitives to keep each user's conversations, tools, provider keys, and spending isolated.
 
-## One agent per user or conversation
+## 1. Key agents per user or conversation
 
-Key agents by your own ids, and upsert on each request:
+Give each user or thread its own agent key and, when file tools or bash are enabled, its own CamelFS repository:
 
 ```ts
-const agent = await agents.upsert(`thread-${thread.id}`, {
-  definition: SUPPORT_DEFINITION,  // tools served by your backend, see below
-  subject: thread.ownerId,         // whom the agent acts for
-  context: { org: thread.orgId },  // claims your tools authorize against
-});
-const run = await agent.run(message, { user: currentUser.id });
-```
+const repo = await client.repos.create({ name: `user-${user.id}-workspace` });
 
-- `subject` and `context` are set when the agent is made, with your API key.
-  Neither the agent's own token nor the model can change them. Your tools get
-  them as `identity.subject` and `identity.context`.
-- `user` names who sent this message. The model sees who sent it, in a block
-  only camelRun can write, and tools get it as `identity.actor` (and
-  `identity.user`). Use `user: { id, name }` to give the model a display name
-  too. Names are the sender's own and never proof of anything, and camelRun
-  tells the model so.
-- An agent shared by several people shares its whole conversation with all of
-  them. Keep private data in agents of one person each.
-
-## Serve the tools from your backend
-
-A multi-user backend runs many instances, so its tools are served over HTTP
-rather than attached to one process. Each call carries a signed token saying
-which agent it is for and who is acting, so one endpoint answers every user's
-agents safely:
-
-```ts
-const tools = {
-  list_todos: tool({
-    description: "The current user's to-dos",
-    input: schema.Object({}),
-    execute: (_args, { identity }) => db.todos({ user: identity!.user, org: identity!.context.org }),
-  }),
-};
-// tenant: yours (GET /v1/me). Other tenants' agents can reach this URL too, claiming any user: their tokens are refused.
-export default { fetch: serveTools(tools, { runtime: "https://run.camelai.com", tenant: "acme" }) };
-```
-
-```ts
-const definition = await agents.runtime.upsertDefinition("support", {
-  name: "Support",
-  mcpServers: [{ name: "app", url: "https://app.example.com/mcp", auth: { type: "runtime" } }],
+const agent = await client.agents.upsert(`user-${user.id}-assistant`, {
+  definition: "app-assistant",
+  repoId: repo.repoId,
+  toolIdentity: {
+    subject: user.id,
+    context: { orgId: user.orgId, role: user.role },
+  },
+  spendLimitUsd: 10,
 });
 ```
 
-Authorize every call as `identity.user` within `identity.context`, never from
-the model's arguments. That identity is only meaningful within your own tenant,
-which is why `serveTools` requires `tenant`. See [Served tools](/camelrun/tools#served-tools) and
-[Identity](/camelrun/tools#identity).
+## 2. Pass `actor` on every run and input response
 
-Your request handlers can be serverless: an agent upserted without local tools
-follows its stream read-only, so any number of instances can run agents at once.
-
-## Show each user their agent
-
-Mint a browser token per user and let the browser read the agent directly, or
-use [`createAgentHandler`](/camelrun/chat-app), which does this for you. Send
-messages through your server.
-
-## Spend limits and keys per user
-
-- **To charge each person** (by `subject`) for what their agents spend, with a balance, daily
-  free allowances and a markup, see [End-user credits](/camelrun/end-user-credits).
-- **`spendLimit: { usd }`** caps what one agent may spend on model calls from
-  now on. Set it on upsert or with `PATCH /v1/agents/{id}/configuration`.
-  Setting it starts counting from zero, so you can set the remaining allowance
-  before each run. An agent at its limit gets 402 for new runs, and a running turn ends with
-  the run failed as `spend_limit`.
-- **A key scope per customer** holds that customer's own provider keys, so
-  their agents call providers with them: `PUT /v1/key-scopes/{scope}/providers/{provider}`,
-  then `keyScope` on upsert. See [Key scopes](/camelrun/models-and-keys#key-scopes).
-- **`modelHeaders`** label each model call, for example for a gateway's
-  per-conversation logs.
-- **The `usage.recorded` [webhook](/camelrun/webhooks)** reports each model
-  response's cost with the agent's `subject`, `context`, `actor` and `keyScope`,
-  so you can meter per user.
-- **[Workspaces](/camelrun/workspaces)** group agents and definitions by
-  project or use case, with usage per workspace. They group resources inside
-  your one account; they don't separate users.
-
-## Match messages to your records
-
-`run(text, { metadata })` attaches your own key-value data to the message (at
-most 16 string values). The stored message and its run carry it in history,
-events and webhooks; the model never sees it. Pass `idempotencyKey` to choose the
-run's id, so a retried request never runs twice, and to find the run later.
-
-## Bring in existing conversations
-
-A conversation that began elsewhere can continue on an agent made with its
-history: `initialMessages` on `POST /v1/agents` (`createAgent({ initialMessages })`,
-or an upsert's first create; Python `agents.upsert(key, initial_messages=[…])`).
-Messages are [Pi](https://github.com/earendil-works/pi) messages, kept as they
-are, with what a message leaves out filled in:
-
-- `user` (content a string, or text, image and file blocks), `assistant` (text,
-  thinking and `toolCall` blocks, with its `usage`, `provider` and `model` if
-  you have them) and `toolResult` (`toolCallId`, `toolName`, content).
-- `compactionSummary` (`summary`, `tokensBefore`): the model sees this summary
-  instead of every message before it. Put it just before the first message it
-  keeps; only the last counts. History still shows every message.
-
-### From another API's format
-
-`importMessages` (instead of `initialMessages`) takes `{format, messages, model?}`
-and converts the conversation to Pi messages, tool calls and results included:
-
-| `format` | `messages` |
-| --- | --- |
-| `anthropic` | Messages API messages: text, images, `tool_use`, `tool_result`, `thinking` and `redacted_thinking` |
-| `openai-responses` | Responses API input items: messages, `function_call`, `function_call_output` and `reasoning` |
-| `openai-chat` | Chat Completions messages, `tool_calls` and `tool` results included |
+When multiple collaborators share one agent (for example a shared project builder or team channel), pass `actor` on `POST /v2/agents/:idOrKey/runs` using your tenant API key:
 
 ```ts
-await agents.upsert(`thread-${thread.id}`, { importMessages: { format: "openai-chat", messages: thread.messages, model: "openai/gpt-6-sol" } });
+const run = await agent.run(prompt, {
+  actor: currentUser.id,
+  whileRunning: "queue",
+  spendLimitUsd: remainingUserBudgetUsd,
+});
 ```
 
-`model` names the model that wrote the assistant turns. Its reasoning (signed
-thinking, encrypted reasoning items) goes back as it came to that same model;
-any other model gets it as text, or not at all. System and developer messages
-are left out: the agent's own prompt replaces them. Images must be base64 (or
-`data:` URLs); nothing is fetched. Python takes `import_messages={…}`, and
-`toPiMessages(input)` (TypeScript) converts one yourself, to see what an agent
-will begin with.
+What `actor` enforces:
 
-### Import rules
+- **Signed MCP identity**: Signed runtime JWTs (`auth: { type: "runtime" }`) include both `sub` (the agent's `toolIdentity.subject`) and `act` (the run's `actor`). Your MCP server knows both which agent owner is configured and which authenticated app user triggered this run.
+- **Steer isolation**: A `whileRunning: "steer"` request from a different `actor` cannot hijack an active run; camelRun automatically queues it as its own run.
+- **Batch isolation**: Runs with an `actor` always execute individually, never merged into another user's batch.
+- **Input ownership**: Only a tenant credential supplying the matching `actor` can answer pending inputs created by that run (`POST /v2/agents/:idOrKey/inputs/:inputId`). Any other caller receives `403 input_actor_mismatch`.
+- **Tenant-only**: Passing `actor` with an agent-scoped token (`agt_tok_...`) is rejected with `403 forbidden`.
 
-History is imported only when the agent is made: an agent that has one keeps
-it, and an upsert with the same key makes the agent once. `GET …/history` shows
-it at once. A tool call with no result gets one saying so, and tools the old
-conversation called need not exist. If the history is larger than the model's
-context, the first run compacts it before calling the model, charged as any
-compaction.
+## 3. Authenticate tool calls with `toolIdentity` and runtime JWTs
 
-A refused import makes no agent. `INVALID_HISTORY` (400) names the message and
-what it lacks, and past 16 MB of JSON it is `HISTORY_TOO_LARGE` (413). Send the
-most recent messages that fit, after a `compactionSummary` of the rest, and
-upload images as files first to keep them out of those 16 MB.
+Never pass user IDs or organization IDs as tool parameters that the model fills in. Instead, configure `toolIdentity: { subject, context }` when upserting the agent and set `auth: { type: "runtime" }` on your MCP server. Your server verifies the Ed25519 JWT against `GET /v2/.well-known/jwks.json` and reads `sub`, `act`, `ctx`, `tenant`, and `agent` from verified claims. See [Tools](/camelrun/tools#verifying-runtime-tool-identity-jwts).
+
+## 4. Per-user BYOK with key scopes
+
+If your customers bring their own OpenAI, Anthropic, Gemini, or OpenRouter keys, store each customer's keys under their own `keyScope`:
+
+```bash
+curl -s -X PUT "https://run.camelai.com/v2/key-scopes/org_42/providers/anthropic" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"apiKey": "sk-ant-..."}'
+```
+
+Then set `keyScope: "org_42"` when upserting the agent (`PUT /v2/agents/:key`) or on individual runs (`POST /v2/agents/:idOrKey/runs`). Scoped agents never fall back to your platform keys.
+
+## 5. Enforce customer spend limits in your application
+
+camelRun v2 does not maintain per-end-user wallets inside the runtime (`/v1/end-users/*` was removed). Instead:
+
+1. Check your user's remaining allowance or credit balance in your own database before starting a run.
+2. Pass that remaining budget as `spendLimitUsd` on `POST /v2/agents/:idOrKey/runs` (must use `whileRunning: "queue"`).
+3. When the run finishes (or via `run.completed` / `usage.recorded` webhooks), deduct `run.usage.costUsd` from the user's balance in your database.
+4. Use `PATCH /v2/agents/:idOrKey/spend-limit` to adjust an agent's overall cap safely while idle.

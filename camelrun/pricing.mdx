@@ -1,70 +1,112 @@
 ---
-title: 'camelRun pricing: agent time, storage and credit'
-sidebarTitle: 'Pricing and credit'
-description: 'camelRun is prepaid: $0.01 per hour an agent spends in a run, $0.10 per GB-month stored, and tokens at the provider''s price, or nothing on your own keys.'
+title: 'camelRun v2 pricing, billing, and spend limits'
+sidebarTitle: 'Pricing and billing'
+description: 'How camelRun v2 meters model tokens, VM time, media, and voice calls, and how to cap spend with tenant balances and spendLimitUsd.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/pricing.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/pricing.md)
 
-camelRun is prepaid: you buy credit, and usage draws it down. There is no
-subscription and no per-seat or per-agent fee. `GET /v1/billing` (the console's
-**Billing** page) shows your balance, this month's spending by kind, and the
-rates below as your account is charged them.
+camelRun v2 tracks prepaid tenant credit in USD (`balanceUsd`), enforces a tenant-level monthly cap (`monthlyCapUsd`), and supports fine-grained per-agent and per-run `spendLimitUsd` limits.
 
-| What | Price |
-| --- | --- |
-| Model calls on the platform's keys | The provider's own reported cost, else the model catalog's price (`GET /v1/models`, `cost` per million tokens). No markup. OpenRouter models add what funding OpenRouter credit costs: ×1.055 |
-| Model calls on your own key (or a key scope's) | Nothing from camelRun: the provider bills you |
-| Agent time | $0.01 per hour an agent spends in a run (model calls and tool execution), metered continuously. An idle agent costs nothing |
-| Storage | $0.10 per GB-month of what your agents and volumes keep (history, files, snapshots), charged daily |
-| `web_search` on the platform's keys | Per search, by the provider that answered: Exa $0.007, Brave $0.005, Parallel $0.001 |
-| `web_fetch` page rendering on the platform's key | $0.00083 per page Firecrawl renders |
-| `x_search` on the platform's xAI key | What xAI reports for the call (Grok tokens and the posts and profiles it fetched), with no added search fee |
-| [Transcription](/camelrun/voice) on the platform's OpenAI key | $0.0045 per minute of audio (`gpt-transcribe`), billed per second |
-| [Voice calls](/camelrun/voice-calls) on the platform's key | The realtime model's tokens at its list price (about $0.02 to $0.05 a conversational minute); what people say transcribed at the transcription price |
-| [Speech](/camelrun/voice) (`POST /v1/speech`) on the platform's OpenAI key | $0.015 per minute of speech made (`gpt-4o-mini-tts`), billed per second |
-| Speech through other providers, on the platform's key for each | Their list prices, per 1,000 characters spoken: ElevenLabs Flash/Turbo v2.5 $0.05, Cartesia `sonic-3` $0.05, Deepgram `aura-2` $0.03 |
-| [Images](/camelrun/images) on the platform's OpenAI key | Per token as OpenAI bills `gpt-image-2.5-flare`: $5 per million text tokens in, $8 per million image tokens in, $30 per million image tokens out. A 1024x1024 image is $0.0059 at `low`, $0.0132 at `medium`, $0.0527 at `high` |
-| [Computers](/camelrun/computers) | Nothing from camelRun: the provider (Modal, Daytona, E2B, Browserbase and the rest) bills your account with it |
+## What is metered
 
-## Credit
+Every run settles usage against your tenant ledger (`GET /v2/billing`) and daily usage table (`GET /v2/usage?days=30`):
 
-- **Starting credit: $5**, once. GitHub accounts older than 30 days get it at
-  sign-up. When the **Billing** page offers it, everyone else can unlock
-  starting credit by verifying a card; the card is not charged. A card unlocks
-  credit once, across all accounts, and prepaid cards unlock none.
-- **Buying credit:** $5 to $1,000 at a time, with a 5.5% fee on the purchase.
-  Auto top-up can buy more when your balance runs low.
-- **Before your first purchase:** at most $1 of model tokens and agent time an
-  hour, and 1 GB stored. After it, 100 GB stored, and the
-  [usage tiers](/camelrun/limits#usage-tiers) raise how many agents may be
-  busy at once as your purchases add up.
-- At zero balance, new runs and file writes get 402 `INSUFFICIENT_CREDIT`, and a
-  running turn ends after the response that spent the last credit. Nothing is
-  deleted: add credit and send the next message.
+- **Model tokens**: Measured per model response, compaction, dreaming pass, stateless run, and decision call. On platform keys, token cost is calculated from the model's input and output token rates.
+- **Session VM execution (`vmMs`)**: Billed at **$0.05 per 1,000 VM seconds** (`$0.00005` per second of metered `billableMs` during `bash` tool execution).
+- **Media and voice**: Image generation (`POST /v2/images`, `$0.04` per upstream generated image), audio transcription (`POST /v2/transcriptions`, `$0.0006` per upstream transcription), and realtime voice calls (`POST /v2/voice/calls`, metered by audio/token usage).
 
-## Spending less
+### Built-in model catalog rates
 
-- Use your own provider keys (`PUT /v1/providers/:provider/key`): model calls
-  then cost you only what the provider charges, and camelRun charges agent time
-  and storage. See [Models and keys](/camelrun/models-and-keys).
-- Bound an agent or a run with a [spend limit](/camelrun/models-and-keys#spend-limits),
-  and see where credit goes with `GET /v1/usage` or the `usage.recorded`
-  [webhook](/camelrun/webhooks).
-- Charging your own users? [End-user credits](/camelrun/end-user-credits) give
-  each person a balance and daily allowances, and can mark up what their agents
-  spend.
+Per 1 million tokens when using platform keys (`GET /v2/models`):
 
-## Usage by workspace
+| Model ID | Input (per 1M tokens) | Output (per 1M tokens) |
+| --- | --- | --- |
+| `azure/gpt-6.2-sol` (default) | $2.00 ($4.00 above 272K input tokens) | $10.00 ($15.00 above 272K input tokens) |
+| `openrouter/meta/muse-ember` (`camelrun/fast`) | $0.10 | $0.50 |
+| `openrouter/deepseek/deepseek-v4.1-flash` | $0.30 | $1.20 |
+| `openrouter/openai/gpt-6-luna` | $0.10 | $0.50 |
+| `openai/gpt-5` | $2.50 | $10.00 |
+| `openai/gpt-4.1` | $2.00 | $8.00 |
+| `openai/gpt-4.1-mini` | $0.40 | $1.60 |
+| `openai/gpt-4.1-nano` | $0.10 | $0.40 |
+| `openai/gpt-4o` | $2.50 | $10.00 |
+| `openai/gpt-4o-mini` | $0.15 | $0.60 |
+| `anthropic/claude-sonnet-4-0` | $3.00 | $15.00 |
+| `anthropic/claude-3-5-haiku-latest` | $0.80 | $4.00 |
+| `gemini/gemini-2.5-pro` | $1.25 | $10.00 |
+| `gemini/gemini-2.5-flash` | $0.15 | $0.60 |
 
-Group agents into [workspaces](/camelrun/workspaces) to see spend by project.
-The console's **Usage** page follows the workspace switcher, and
-`GET /v1/usage?workspaceId=ws_...` returns one workspace's usage
-(`workspaceId=unassigned` for the rest; omit it for account totals and a
-`workspaces` summary). A workspace's costs include model calls and recorded
-tools such as `x_search`, `web_search` and images. Agent time and storage are
-charged to the account and not split by workspace. Each cost stays with the
-workspace its call was made in, even after the agent moves.
+When you configure your own provider API key (`PUT /v2/providers/:provider` or a key scope), upstream inference is billed directly by your provider.
 
-A self-hosted runtime charges nothing unless its operator sets up billing; see
-[Self-hosting](/camelrun/self-hosting).
+## Checking balance and usage
+
+Call `GET /v2/billing` (or `client.billing.get()`) for your balance, monthly cap, active agent concurrency, and recent daily breakdown:
+
+```ts
+const billing = await client.billing.get();
+console.log(billing.balanceUsd, billing.monthlyCapUsd, billing.usage);
+```
+
+```json
+{
+  "balanceUsd": 24.85,
+  "monthlyCapUsd": 1000,
+  "busyAgents": { "busy": 1, "limit": 25 },
+  "usage": [
+    {
+      "day": "2026-11-21",
+      "model": "azure/gpt-6.2-sol",
+      "runsCount": 14,
+      "inputTokens": 42100,
+      "outputTokens": 8450,
+      "vmMs": 1240,
+      "costUsd": 0.168762
+    }
+  ]
+}
+```
+
+For daily usage rows over 1 to 365 days, call `GET /v2/usage?days=30`.
+
+## Spend limits
+
+camelRun v2 lets you cap spend at two levels:
+
+### Agent-level `spendLimitUsd`
+
+Set `spendLimitUsd` when upserting an agent (`PUT /v2/agents/:key`) or update it atomically while the agent is idle with `PATCH /v2/agents/:idOrKey/spend-limit`:
+
+```bash
+curl -X PATCH "https://run.camelai.com/v2/agents/support-user-42/spend-limit" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"spendLimitUsd": 5, "expectedSpendLimitUsd": 10}'
+```
+
+### Per-run `spendLimitUsd`
+
+Pass `spendLimitUsd` on `POST /v2/agents/:idOrKey/runs` (`agent.run(prompt, { spendLimitUsd: 0.25 })`) to bound a single run:
+
+```ts
+const run = await agent.run("Analyze the repository and summarize issues.", {
+  whileRunning: "queue",
+  spendLimitUsd: 0.25,
+});
+```
+
+Rules for per-run `spendLimitUsd`:
+
+- When metered usage reaches `spendLimitUsd`, the run stops with error code `spend_limit_exceeded` (HTTP `402`).
+- Charges from a model response or VM command already in progress when the limit is crossed still count.
+- A `spendLimitUsd` of `0` stops the run before calling the model.
+- **Queueing required**: A run that supplies `spendLimitUsd` must use `whileRunning: "queue"`. Passing `spendLimitUsd` with `whileRunning: "steer"` is rejected with `400 invalid_spend_limit`. Steering an active run keeps the active run's existing limit.
+- Runs with `spendLimitUsd` execute individually even when the agent uses `queue: { mode: "batch" }`.
+
+## End-user billing in v2
+
+camelRun v2 removed the built-in end-user wallet API (`/v1/end-users/*`). Multi-user applications track customer balances and entitlements in their own database, pass each user's remaining budget as `spendLimitUsd` on runs, and read `run.usage.costUsd` or `usage.recorded` webhooks to deduct customer credits. See [Multi-user apps](/camelrun/multi-user).
+
+## Adding tenant credits (self-hosted / admin)
+
+Operators with `X-Admin-Key` can grant credits idempotently by `refId` using `POST /v2/billing/credits` (`client.billing.addCredits({ amountUsd, refId, note, adminKey })`). Reusing the same `refId` applies the grant only once.

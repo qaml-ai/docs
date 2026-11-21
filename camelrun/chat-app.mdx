@@ -1,350 +1,265 @@
 ---
-title: 'Build an AI agent chat app with camelRun'
+title: 'Build an AI agent chat app with camelRun v2'
 sidebarTitle: 'Build a chat app'
-description: 'Put a streaming chat with each user''s camelRun agent in your React or Next.js app: one server route and one component, with your API key on your server.'
+description: 'Stream a camelRun v2 agent into a web app using server routes, SSE (?after=...&follow=1), scoped agent tokens, and human inputs.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/chat-app.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/chat-app.md)
 
-Your users talk to their own agents in your app. Replies stream in as the model
-writes them, tool calls show as cards (or as your own components), and questions
-and approvals are answered in place. Your API key stays on your server. For a
-short tour, see [deploying AI agents and chat apps with
-camelRun](https://camelai.com/use-cases/ai-agents).
+To build a chat UI backed by camelRun v2, map each user conversation or thread to a keyed agent (`PUT /v2/agents/:key`), start runs with `wait: false` from your backend, and stream live events to the browser over Server-Sent Events (SSE) or WebSocket.
 
-## Start a new app
+Your tenant API key (`cr_live_...`) always stays on your server.
 
-```bash
-export CAMELAI_API_KEY=art_...   # https://run.camelai.com/console/tokens
-npm create @camelai/run-app my-app
-cd my-app && npm run dev
-```
+## Architecture
 
-It writes the key from `CAMELAI_API_KEY` to the app's `.env.local`, so the key
-never lands in your shell history.
-
-This creates a Next.js app with the chat, the server route it talks to, a tool
-drawn by its own component, and a demo sign-in for you to replace with your own.
-Pass `--base-url` to point it at a self-hosted runtime. Examples with Vite
-(React, Vue, Svelte, Solid), the read proxy and the AI SDK are in
-[examples/frontend](https://github.com/qaml-ai/run/tree/main/examples/frontend).
+1. **Provision the thread's agent on your server** with `client.agents.upsert("thread-" + threadId, config)`. Upserting is idempotent and returns the agent's `id` and scoped `agentToken` (`agt_tok_...`).
+2. **Load chat history** from `GET /v2/agents/:idOrKey/history?before=latest&limit=50`.
+3. **Send messages** through your server (`POST /v2/agents/:idOrKey/runs` with `wait: false`, an `idempotencyKey`, and optional `actor` and `spendLimitUsd`).
+4. **Stream live events** from `GET /v2/agents/:idOrKey/events?after=<cursor>&follow=1` with `Accept: text/event-stream`.
+5. **Answer pending approvals or questions** through your server via `POST /v2/agents/:idOrKey/inputs/:inputId`.
 
 <Warning>
-  The demo sign-in treats every browser as a user. Deployed with
-  `NODE_ENV=production`, it refuses everyone until you replace it in
-  `app/api/agent/route.ts` (or set `DEMO_AUTH=1`).
+Use a server-side proxy for browser requests whenever you set `actor` on runs or respond to signed MCP tool approvals (`auth: { type: "runtime" }`). Those operations require your tenant API key (`cr_live_...`), which must never be exposed to browsers. Scoped agent tokens (`agt_tok_...`) can read history, stream events, start non-actor runs, and answer standard `ask_human` / `requiresApproval` inputs for that single agent, and cannot delete the agent or modify its configuration.
 </Warning>
 
-## Add it to an app you have
+## 1. Server routes
 
-```bash
-npm install @camelai/run @camelai/run-react
-```
+Below is a minimal backend (Next.js App Router, Cloudflare Worker, or Express) using `@camelai/run` for mutations and proxying SSE cleanly to the browser:
 
-<Steps>
-  <Step title="Add the route">
-    One POST route does everything the browser needs. It checks who the user
-    is with your own sign-in, gives their browser a short-lived token to read
-    their agent, and sends their messages and answers.
+```ts server/chat-routes.ts
+import { CamelRun } from "@camelai/run";
 
-    ```ts app/api/agent/route.ts
-    import { createAgentHandler } from "@camelai/run/server";
+const BASE_URL = process.env.CAMELRUN_BASE_URL ?? "https://run.camelai.com";
+const API_KEY = process.env.CAMELRUN_API_KEY!;
+const client = new CamelRun({ baseUrl: BASE_URL, apiKey: API_KEY });
 
-    export const POST = createAgentHandler({
-      // Reads CAMELAI_API_KEY from the environment, or pass apiKey.
-      authorize: async request => {
-        const user = await getUser(request); // your session check
-        return user ? { userId: user.id, name: user.name } : null; // null: 401
-      },
-      agent: {
-        instructions: "You help customers with their orders.",
-      },
-    });
-    ```
-
-    The handler is a standard `fetch` handler, so it runs anywhere:
-
-    ```ts
-    // Hono
-    app.post("/api/agent", c => handler(c.req.raw));
-
-    // Cloudflare Workers, Bun, Deno
-    export default { fetch: handler };
-
-    // Express or node:http, mounted before any body parser for this route
-    import { nodeListener } from "@camelai/run/node";
-    app.post("/api/agent", nodeListener(handler));
-    ```
-  </Step>
-  <Step title="Add the chat">
-    ```tsx
-    "use client";
-    import { AgentChat } from "@camelai/run-react/ui";
-    import "@camelai/run-react/styles.css";
-
-    export default function Support() {
-      return <AgentChat endpoint="/api/agent" suggestions={["Where is my order?"]} />;
-    }
-    ```
-
-    `<AgentChat>` fills its container, so give the container a height.
-  </Step>
-</Steps>
-
-### Route options
-
-| Option | |
-| --- | --- |
-| `authorize(request, { thread, action })` | Required. Return `{ userId, name?, agentKey? }`, or `null` for a 401 |
-| `agent` | How the user's agent is made: `{ instructions, model, tools, definition, context, spendLimit, ... }`, or a function of the user |
-| `onSend({ auth, text, data, request })` | Runs before each message. Return `{ text?, metadata? }`, or `throw new Response(...)` to refuse it (quotas, moderation) |
-| `browserToken` | `{ ttlSeconds, events, redact, scopes, url }` for the tokens it mints. Default 15 minutes, with provider costs left out. `scopes: ["events", "state", "history", "inputs", "children"]` adds `children`, to read the agent's background sub-agents too |
-| `allowedOrigins` | Other origins whose pages may call the route, with CORS |
-| `proxy` | `true`: browsers also read their agent through this route and only ever talk to your origin. See [below](#read-through-your-route) |
-| `linkAnyMountedPath` | `true`: users may download any file in the agent's mounts. By default, only files the agent presented or wrote to its own workspace |
-| `apiKey`, `url` | Default `CAMELAI_API_KEY`, and `CAMELAI_BASE_URL` or `https://run.camelai.com` |
-
-## How it stays secure
-
-- **The API key stays on your server.** The browser gets a
-  [browser token](/camelrun/browser) that reads one agent's events, history,
-  state and inputs for 15 minutes. It can't send, answer, stop, or read another
-  agent. The chat renews it through your route.
-- **Every write goes through your route**, after `authorize`. The browser
-  never names an agent: the route picks the user's agent from what `authorize`
-  returned, by default one per user and thread.
-- **Messages and answers are sent as the user** (`from: { id: userId, name }`),
-  never as whatever the browser claims.
-- **Sends are idempotent.** Each carries the id the browser gave the message,
-  so a retry never sends twice.
-- **Cross-site requests are refused.** The route only takes
-  `application/json` and refuses `Sec-Fetch-Site: cross-site` unless you list
-  the origin.
-- **Rendering is safe.** Markdown is rendered as elements, never raw HTML.
-  Links are only http(s) and mailto, and images the model links are shown as
-  links unless you set `allowImages`.
-
-## Customize the UI
-
-<Tabs>
-  <Tab title="AgentChat">
-    Replace any part of the prebuilt chat:
-
-    ```tsx
-    <AgentChat
-      endpoint="/api/agent"
-      tools={{ get_weather: WeatherCard }}             // your component per tool
-      components={{ Markdown: MyMarkdown, EmptyState: Welcome }}
-      labels={{ placeholder: "Ask about your order" }} // every string, for translation
-      theme="system"                                   // or "light" / "dark"
-    />
-    ```
-
-    Theme it with CSS variables on `.agent-chat`, such as `--agent-accent`,
-    `--agent-radius`, `--agent-font` and `--agent-max-width`. With shadcn/ui,
-    also import `@camelai/run-react/shadcn.css` to use your theme's
-    tokens.
-  </Tab>
-  <Tab title="Hooks">
-    Build your own UI on the same state:
-
-    ```tsx
-    import { AgentProvider, useMessages, useSend, useAgentStatus, useInputs } from "@camelai/run-react";
-
-    <AgentProvider endpoint="/api/agent">
-      <MyChat />
-    </AgentProvider>
-
-    function MyChat() {
-      const messages = useMessages(); // user bubbles and assistant turns, as typed parts
-      const send = useSend();
-      const { isRunning, stop } = useAgentStatus();
-      const { inputs, answer } = useInputs();
-      return messages.map(message => <Row key={message.id} message={message} />);
-    }
-    ```
-
-    Parts are `text`, `reasoning`, `tool` and `file`. Without React, the same
-    store is `createAgentChat` from `@camelai/run/chat`, and Vue,
-    Svelte and Solid have their own bindings.
-  </Tab>
-  <Tab title="shadcn">
-    Copy the chat into your project, in your theme, and own the code:
-
-    ```bash
-    npx shadcn@latest add https://run.camelai.com/r/agent-chat.json
-    npx shadcn@latest add https://run.camelai.com/r/agent-route.json   # the Next.js route
-    ```
-  </Tab>
-  <Tab title="AI SDK">
-    Use the AI SDK's `useChat` (and AI Elements) with the agent:
-
-    ```tsx
-    import { useChat } from "@ai-sdk/react";
-    import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
-    import { AgentRuntimeChatTransport } from "@camelai/run/ai-sdk";
-
-    const transport = useMemo(() => new AgentRuntimeChatTransport({ endpoint: "/api/agent" }), []);
-    const { messages, setMessages, sendMessage, addToolApprovalResponse, stop } = useChat({
-      id: threadId,
-      transport,
-      sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
-    });
-    // Load the conversation so far from the agent.
-    useEffect(() => { void transport.loadMessages({ chatId: threadId }).then(setMessages); }, [transport, threadId]);
-    ```
-
-    The agent keeps the conversation, so only the new message is sent.
-  </Tab>
-</Tabs>
-
-## Tools with their own UI
-
-Give the agent tools in the route, and draw their calls with your own
-components in the browser:
-
-<CodeGroup>
-```ts route.ts
-import { schema, tool } from "@camelai/run";
-
-agent: {
-  tools: {
-    get_weather: tool({
-      description: "The weather in a city",
-      input: schema.Object({ city: schema.String() }),
-      execute: async ({ city }, { identity }) => weather.now(city), // identity.subject is the user
-    }),
-  },
-},
-```
-
-```tsx WeatherCard.tsx
-function WeatherCard({ args, state, result }: ToolRenderProps) {
-  if (state === "input_streaming") return <p>Looking up {String(args.city ?? "")}...</p>;
-  return <Card data={result?.data} loading={state !== "done"} />;
+async function ensureThreadAgent(userId: string, threadId: string) {
+  return client.agents.upsert(`thread-${threadId}`, {
+    model: "azure/gpt-6.2-sol",
+    instructions: "You are a helpful product assistant.",
+    builtins: ["files", "web_search", "human"],
+    toolIdentity: {
+      subject: userId,
+      context: { threadId },
+    },
+    queue: { mode: "each" },
+  });
 }
 
-<AgentChat endpoint="/api/agent" tools={{ get_weather: WeatherCard }} />
+// GET /api/threads/:threadId/history
+export async function getHistory(userId: string, threadId: string, before?: string) {
+  const agent = await ensureThreadAgent(userId, threadId);
+  const messages = await agent.history({
+    before: before ? (before === "latest" ? "latest" : Number(before)) : "latest",
+    limit: 50,
+  });
+  return Response.json({ agentId: agent.id, messages });
+}
+
+// POST /api/threads/:threadId/messages
+export async function sendMessage(
+  userId: string,
+  threadId: string,
+  body: { prompt: string; idempotencyKey?: string; whileRunning?: "queue" | "steer" },
+) {
+  const agent = await ensureThreadAgent(userId, threadId);
+  const run = await agent.submit(body.prompt, {
+    actor: userId,
+    idempotencyKey: body.idempotencyKey,
+    whileRunning: body.whileRunning ?? "queue",
+    // Per-run spendLimitUsd requires whileRunning: "queue"
+    ...(body.whileRunning !== "steer" ? { spendLimitUsd: 0.5 } : {}),
+  });
+  return Response.json(run);
+}
+
+// GET /api/threads/:threadId/events?after=0
+export async function streamThreadEvents(
+  request: Request,
+  userId: string,
+  threadId: string,
+) {
+  const agent = await ensureThreadAgent(userId, threadId);
+  const url = new URL(request.url);
+  const after = request.headers.get("Last-Event-ID") ?? url.searchParams.get("after") ?? "0";
+
+  const upstream = await fetch(
+    `${BASE_URL}/v2/agents/${encodeURIComponent(agent.id)}/events?after=${encodeURIComponent(after)}&follow=1`,
+    {
+      headers: {
+        Authorization: `Bearer ${API_KEY}`,
+        Accept: "text/event-stream",
+      },
+      signal: request.signal,
+    },
+  );
+
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+// POST /api/threads/:threadId/inputs/:inputId
+export async function answerInput(
+  userId: string,
+  threadId: string,
+  inputId: string,
+  body: { approved?: boolean; answer?: unknown },
+) {
+  const agent = await ensureThreadAgent(userId, threadId);
+  const run = await agent.answerInput(inputId, {
+    approved: body.approved,
+    answer: body.answer,
+    actor: userId,
+    wait: false,
+  });
+  return Response.json(run);
+}
 ```
-</CodeGroup>
 
-A renderer gets `args` (partial while the model writes them), `state`
-(`input_streaming`, `running`, `input_required`, `done` or `error`), `result`,
-`progress`, and for a call that waits on the user, its `input` and
-`answer(value)`.
+### Direct browser streaming with a scoped agent token
 
-<Note>
-  Tools given in the route run in that server process, so it must keep running
-  (`next start`, a container, a Node or Bun server). On serverless hosting,
-  serve the tools over HTTP with `serveTools` and name them in a definition:
-  `agent: { definition: "def_..." }`. See [Served tools](/camelrun/tools#served-tools).
-</Note>
-
-## Threads
-
-A `thread` is your name for one of the user's conversations. Each thread is its
-own agent, with its own history:
-
-```tsx
-<AgentChat endpoint="/api/agent" thread={conversationId} />
-```
-
-The route receives it in `authorize(request, { thread })`. To let several
-people share one agent (a team's assistant), check access and return the key
-yourself:
+If your app does not need server-enforced `actor` claims or signed MCP tool approvals, your backend can hand the browser the agent's scoped token (`agent.agentToken`) and let the browser open `EventSource` directly using the `?token=` query parameter supported on `/v2/agents/:idOrKey/events` and `/v2/agents/:idOrKey/ws`:
 
 ```ts
-authorize: async (request, { thread }) => {
-  const user = await getUser(request);
-  if (!user) return null;
-  if (thread && !(await isMember(user.id, thread))) return null;
-  return { userId: user.id, name: user.name, agentKey: thread ? `team-${thread}` : undefined };
-},
+const es = new EventSource(
+  `https://run.camelai.com/v2/agents/${encodeURIComponent(agentId)}/events?after=${cursor}&follow=1&token=${encodeURIComponent(agentToken)}`,
+);
 ```
 
-Everyone in a shared thread sees the same conversation live, and it runs one
-turn at a time. Put private work in per-user agents.
+## 2. Browser client
 
-## Read through your route
+Subscribe to the SSE endpoint using standard `EventSource`. Each SSE frame includes `id: <seq>`, `event: <type>`, and `data: <JSON AgentEventRecord>`. Reconnecting with `Last-Event-ID` or `?after=<lastSeq>` replays missed events without gaps.
 
-By default the browser reads its agent's stream straight from camelRun with its
-browser token. With `proxy: true`, your route passes those reads through too,
-so the browser only talks to your origin and the runtime can stay private:
+```tsx components/ThreadChat.tsx
+import { useEffect, useRef, useState } from "react";
 
-```ts app/api/agent/[[...path]]/route.ts
-const handler = createAgentHandler({ authorize, agent, proxy: true });
-export const GET = handler;
-export const POST = handler;
+type ChatMessage = {
+  seq?: number;
+  role: "user" | "assistant" | "tool" | "system";
+  content: { text?: string };
+};
+
+export function ThreadChat({ threadId }: { threadId: string }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [streamingText, setStreamingText] = useState("");
+  const [pendingInput, setPendingInput] = useState<{
+    id: string;
+    kind: string;
+    prompt: Record<string, unknown>;
+  } | null>(null);
+  const lastSeqRef = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadAndConnect() {
+      const histRes = await fetch(`/api/threads/${threadId}/history`);
+      const hist = await histRes.json();
+      if (!active) return;
+      setMessages(hist.messages ?? []);
+
+      const es = new EventSource(
+        `/api/threads/${threadId}/events?after=${lastSeqRef.current}`,
+      );
+
+      es.addEventListener("text_delta", (ev) => {
+        const parsed = JSON.parse((ev as MessageEvent).data);
+        lastSeqRef.current = Math.max(lastSeqRef.current, parsed.seq ?? 0);
+        setStreamingText((prev) => prev + (parsed.data?.delta ?? ""));
+      });
+
+      es.addEventListener("input_required", (ev) => {
+        const parsed = JSON.parse((ev as MessageEvent).data);
+        lastSeqRef.current = Math.max(lastSeqRef.current, parsed.seq ?? 0);
+        setPendingInput(parsed.data?.input ?? null);
+      });
+
+      es.addEventListener("run_completed", (ev) => {
+        const parsed = JSON.parse((ev as MessageEvent).data);
+        lastSeqRef.current = Math.max(lastSeqRef.current, parsed.seq ?? 0);
+        const finalText = parsed.data?.text ?? "";
+        setStreamingText("");
+        setPendingInput(null);
+        if (finalText) {
+          setMessages((prev) => [...prev, { role: "assistant", content: { text: finalText } }]);
+        }
+      });
+
+      return () => es.close();
+    }
+
+    let cleanup: (() => void) | undefined;
+    void loadAndConnect().then((fn) => {
+      cleanup = fn;
+    });
+    return () => {
+      active = false;
+      cleanup?.();
+    };
+  }, [threadId]);
+
+  async function onSend(e: React.FormEvent) {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    setDraft("");
+    setMessages((prev) => [...prev, { role: "user", content: { text } }]);
+
+    await fetch(`/api/threads/${threadId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: text, idempotencyKey: crypto.randomUUID() }),
+    });
+  }
+
+  async function onAnswer(approved: boolean, answer?: unknown) {
+    if (!pendingInput) return;
+    await fetch(`/api/threads/${threadId}/inputs/${pendingInput.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approved, answer }),
+    });
+    setPendingInput(null);
+  }
+
+  return (
+    <div>
+      {messages.map((m, i) => (
+        <div key={m.seq ?? i}>
+          <strong>{m.role}:</strong> {m.content?.text}
+        </div>
+      ))}
+      {streamingText && (
+        <div>
+          <strong>assistant:</strong> {streamingText}
+        </div>
+      )}
+      {pendingInput && (
+        <div>
+          <p>{String(pendingInput.prompt?.question ?? "Approval required")}</p>
+          <button onClick={() => onAnswer(true, "Approved")}>Approve</button>
+          <button onClick={() => onAnswer(false)}>Decline</button>
+        </div>
+      )}
+      <form onSubmit={onSend}>
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Ask something..." />
+        <button type="submit">Send</button>
+      </form>
+    </div>
+  );
+}
 ```
 
-Each open chat then holds a request on your server. Serverless platforms cut
-long requests at their time limit; the chat reconnects, and falls back to long
-polls of at most 25 seconds. Use the proxy when policy requires a single origin.
+## Handling reconnects and active runs
 
-## The route's protocol
-
-The chat talks to your route in plain JSON, so anything that can POST can use it: a native app, a
-test, a script or curl. Each request is `POST <route>` with `Content-Type: application/json`, the
-cookie or header your `authorize` reads, and a body `{ action, thread?, … }`. `thread` (1 to 200
-characters, or null) picks the conversation; with the user, it picks the agent
-(`agentKeyFor(userId, thread)`) unless `authorize` names one.
-
-| `action` | Body | Answer |
-| --- | --- | --- |
-| `token` | | `{ token, expiresAt, agentId, url }`: a browser token that reads the agent (`/v1/agents/{id}/{events,history,state,inputs}` at `url`). With `proxy: true`, `{ proxy: true, agentId, token: "", expiresAt }`: read under the route instead. |
-| `send` | `{ text, clientId, data?, whileRunning?, wait? }` | `{ requestId, state, steeredInto? }`, as soon as the message is accepted. `clientId` (8 to 80 letters, digits, `_` and `-`) is the message's id: sending the same one again sends nothing twice. `whileRunning` is `queue` (the default) or `steer`. `data` reaches only your `onSend`. With `wait`, see below. |
-| `wait` | `{ requestId, wait? }` | A message sent before, by its `clientId`, as `send` with `wait` answers. Sends nothing. |
-| `answer` | `{ inputId, answer: { action, content? } }`, `action` being `accept`, `decline` or `cancel` | `{ input, request }`, as `POST /v1/agents/{id}/inputs/{inputId}` answers. The answer is the user's (`from`). |
-| `stop` | | `{ aborted: true }`: the agent's running turn is stopped. |
-| `link` | `{ path }` | `{ url, expiresAt }`: a download link for a file the agent presented or that is in its own workspace (any mounted path with `linkAnyMountedPath`). |
-
-With `proxy: true` the route also takes `GET <route>[/threads/{thread}]/v1/agents/{id}/{events,history,state,inputs}`
-(the runtime's read routes, for the user's own agent only) and the file links that `link` gives.
-
-Errors are `{ error: { code, message } }` with the HTTP status: 401 `unauthorized` (`authorize`
-returned null), 400 `invalid_request` or `invalid_json` (the message names the field), 403
-`forbidden_origin` (another site; see `allowedOrigins`), 405, 413 `too_large`, 415
-`unsupported_media_type`, and the runtime's own errors passed on with their status and code
-(`INSUFFICIENT_CREDIT`, `not_found`, …; 502 `runtime_unreachable` when it cannot be reached). A
-`Response` that your `onSend` throws is answered as it is.
-
-### Waiting for the reply
-
-The chat follows the agent's stream, so it sends without waiting. A caller without the stream
-passes `wait`: `true` (25 seconds) or whole seconds from 1 to 25. The route answers once the run
-ends, with `state: "completed"` and the run's `reply` (its final message's text), `error` (why it
-failed) or `stopped` (`input_required` or `spend_limit`). A run still going when the wait is over
-answers `state: "running"`: ask again with `wait`.
-
-```bash
-curl -s https://app.example.com/api/agent -H "Cookie: session=…" -H "Content-Type: application/json" \
-  -d '{"action":"send","text":"Where is my order?","clientId":"msg_0001","wait":true}'
-# {"requestId":"msg_0001","state":"completed","reply":"It shipped yesterday…"}
-curl -s https://app.example.com/api/agent -H "Cookie: session=…" -H "Content-Type: application/json" \
-  -d '{"action":"wait","requestId":"msg_0001","wait":25}'
-```
-
-Each wait holds a request on your server: keep `wait` under your platform's limit (serverless
-functions cut requests at theirs). Without the handler, the runtime's
-`GET /v1/agents/{id}/requests/{requestId}?wait=25` does the same with your API key.
-
-## Troubleshooting
-
-<AccordionGroup>
-  <Accordion title="What does a 401 from the route mean?">
-    `authorize` returned `null`: the user isn't signed in, or the session
-    cookie didn't reach the route.
-  </Accordion>
-  <Accordion title="What if the browser says it could not reach the runtime (CORS)?">
-    camelRun allows any origin only for browser tokens on its read routes.
-    Check the route's `browserToken.url`, or `CAMELAI_BASE_URL`.
-  </Accordion>
-  <Accordion title="What if tool calls fail with &quot;not connected&quot;?">
-    The process serving the route's tools isn't running, which is typical on
-    serverless hosting. Serve the tools with `serveTools` and a definition.
-  </Accordion>
-  <Accordion title="Can I run several server instances?">
-    Tools given in the route belong to one process at a time. Run one instance,
-    or serve tools over HTTP.
-  </Accordion>
-</AccordionGroup>
+- **Initial cursor**: If you only want new events after loading history, query `GET /v2/agents/:idOrKey/events?after=latest` (without `Accept: text/event-stream`) to get `{ events: [], nextAfter }`, then connect SSE with `?after=<nextAfter>&follow=1`.
+- **In-flight state**: Call `GET /v2/agents/:idOrKey/runs` on page load to get `{ cursor, activeRunId, runs }` and `GET /v2/agents/:idOrKey/inputs` to show any pending approvals or questions from an earlier session.
+- **Attachments**: Upload user files to the agent's CamelFS repo first via `POST /v2/repos/:repoId/write`, then pass `files: [{ path, commit, contentType }]` in `POST /v2/agents/:idOrKey/runs`. See [Files and CamelFS](/camelrun/files).
+- **Aborting a reply**: Wire a Stop button to `POST /v2/agents/:idOrKey/abort` (`agent.abort()`).

@@ -1,205 +1,94 @@
 ---
-title: 'Migrate from OpenAI Agents SDK or LangGraph to camelRun'
+title: 'Migrate from OpenAI Agents SDK or LangGraph to camelRun v2'
 sidebarTitle: 'Migrate from OpenAI or LangGraph'
-description: 'Port an OpenAI Agents SDK or LangGraph agent to camelRun: sessions, tools, approvals, tracing and structured output, mapped side by side.'
+description: 'Map OpenAI Agents SDK and LangGraph concepts to camelRun v2: keyed agents, tools, CamelFS repos, approvals, workflows, and structured output.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/migrating.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/migrating.md)
 
-The concepts mostly carry over. The main difference is where the agent lives. In
-the OpenAI Agents SDK and LangGraph, the loop runs in your process, and its state
-lives in a session or checkpointer that you run. In camelRun the loop runs in
-camelRun, and so do the agent's history and files. Your process provides the
-tools and starts runs.
+In the OpenAI Agents SDK and LangGraph, the agent loop runs inside your application process and you operate a session database or checkpointer. In camelRun v2, the model loop, history, compaction, repository state, and pending human inputs persist inside camelRun while your code defines tools and starts runs.
 
-This page maps each concept. It also lists what camelRun does not have, so you
-know before porting. For camelRun itself at a glance, see
-[camelRun's hosted AI agent runtime](https://camelai.com/run). To compare the
-platforms first, see camelRun as an [OpenAI Agents API
-alternative](https://camelai.com/run/vs/openai-agents-api) and as a [LangGraph
-Platform alternative](https://camelai.com/run/vs/langsmith-deployment).
+## Side-by-side example
 
-## The same agent, ported
+OpenAI Agents SDK (TypeScript):
 
-OpenAI Agents SDK:
+```ts
+import { Agent, run, tool } from "@openai/agents";
 
-```python
-from agents import Agent, Runner, SQLiteSession, function_tool
-
-@function_tool
-def lookup_order(order_id: str) -> dict:
-    """Look up an order by id."""
-    return orders.get(order_id)
-
-agent = Agent(name="Support", instructions="You help with orders.", tools=[lookup_order])
-result = await Runner.run(agent, "Where is order 42?", session=SQLiteSession("user-123"))
-print(result.final_output)
-```
-
-camelRun:
-
-```python
-from camelai_run import Agents, tool
-
-@tool
-def lookup_order(order_id: str) -> dict:
-    """Look up an order by id."""
-    return orders.get(order_id)
-
-async with Agents() as agents:  # reads CAMELAI_API_KEY
-    agent = await agents.upsert("user-123", instructions="You help with orders.", tools=[lookup_order])
-    run = await agent.run("Where is order 42?")
-    print(run.text)
-```
-
-The key (`"user-123"`) does the job of the session: the same key is the same
-agent, with its history, from any process. `upsert` creates the agent the first
-time and later brings it to the configuration you pass. Nothing is stored on
-your side.
-
-<Warning>
-**Deploy topology: one process serves an agent's tools.** In the OpenAI Agents
-SDK and LangGraph, every worker runs its own loop with its own tools. Here the
-loop is in the runtime, and tools passed to `upsert(tools=…)` are served by the
-**one** process holding the agent's connection. A straight port that upserts
-with `tools` in every gunicorn or uvicorn worker, or every Celery task, works
-with one worker and fails at two: `AgentError: Another process serves this
-agent's tools…` (`APPLICATION_CONNECTED`). With several workers, serve the
-tools over HTTPS instead, and make agents from a definition that names the
-server, with no `tools`: then any worker can run any agent, and deploys lose no
-call. See [Served tools](/camelrun/tools#served-tools).
-</Warning>
-
-<CodeGroup>
-```python Python
-from camelai_run import serve_tools
-
-# In your web app (pip install "camelai-run[server]"): every worker serves the same tools.
-tools_app = serve_tools([lookup_order], runtime="https://run.camelai.com", tenant="acme")  # mount at /mcp
-
-# Once, at deploy time: a definition naming the server.
-definition = await agents.runtime.upsert_definition("support", name="Support", systemPrompt="You help with orders.",
-    mcpServers=[{"name": "shop", "url": "https://app.example.com/mcp", "auth": {"type": "runtime"}}])
-
-# In any worker or task: no tools here, so no worker holds them.
-agent = await agents.upsert("user-123", definition=definition["id"])
-run = await agent.run("Where is order 42?")
-```
-
-```ts TypeScript
-import { serveTools } from "@camelai/run/server";
-
-// In your web app, on every instance: POST /mcp.
-export const POST = serveTools({ lookup_order }, { runtime: "https://run.camelai.com", tenant: "acme" });
-
-const definition = await agents.runtime.upsertDefinition("support", {
-  name: "Support", systemPrompt: "You help with orders.",
-  mcpServers: [{ name: "shop", url: "https://app.example.com/mcp", auth: { type: "runtime" } }],
+const lookupOrder = tool({
+  name: "lookupOrder",
+  description: "Look up an order by ID",
+  parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] },
+  execute: async ({ orderId }) => orders.get(orderId),
 });
-const agent = await agents.upsert("user-123", { definition: definition.id });
+
+const agent = new Agent({ name: "Support", instructions: "You help with orders.", tools: [lookupOrder] });
+const result = await run(agent, "Where is order 42?");
+console.log(result.finalOutput);
 ```
-</CodeGroup>
 
-`tenant` is your account's id (`GET /v1/me`). One long-lived process that holds
-the tools, with every other process upserting with `attach=False`, works too;
-see [Tools](/camelrun/tools).
+camelRun v2 (`@camelai/run`):
 
-## OpenAI Agents SDK
+```ts
+import { CamelRun, defineTool } from "@camelai/run";
 
-| OpenAI Agents SDK | camelRun |
+const client = new CamelRun({
+  baseUrl: "https://run.camelai.com",
+  apiKey: process.env.CAMELRUN_API_KEY!,
+});
+
+const lookupOrder = defineTool({
+  name: "lookupOrder",
+  description: "Look up an order by ID",
+  parameters: {
+    type: "object",
+    properties: { orderId: { type: "string" } },
+    required: ["orderId"],
+  },
+  execute: async ({ orderId }: { orderId: string }) => orders.get(orderId),
+});
+
+const agent = await client.agents.upsert("support-user-123", {
+  instructions: "You help with orders.",
+  tools: [lookupOrder],
+});
+
+const run = await agent.run("Where is order 42?");
+console.log(run.text);
+client.close();
+```
+
+For multi-worker servers or serverless functions (where a single process should not hold a tool WebSocket), expose tools via **HTTP webhook tools** (`tools: [{ name, description, parameters, url, headers }]`) or a **signed MCP server** (`mcpServers: [{ name, url, auth: { type: "runtime" } }]`). See [Tools](/camelrun/tools).
+
+## OpenAI Agents SDK mapping
+
+| OpenAI Agents SDK | camelRun v2 |
 | --- | --- |
-| `Agent(name, instructions, tools, model)` | `agents.upsert(key, instructions=, tools=, model=)`; models are `provider/model` ids from `GET /v1/models` |
-| `Runner.run(agent, input)`, `result.final_output` | `agent.run(text)`, `run.text` |
-| `Runner.run_streamed` | `agent.stream(text)`: text, tool calls and results as they happen, then `done` with the run |
-| `@function_tool` | `@tool` (TypeScript: `tool({ input, execute })`). Arguments are checked against the schema first. See [Tools](/camelrun/tools) |
-| Sessions (`SQLiteSession`, Redis…) | The agent's key. History is durable and compacted when it gets long; `agent.history()` reads it |
-| `output_type=Model` | `run(text, output=Model)`, `run.output` (`pip install "camelai-run[pydantic]"`). See [Structured output](/camelrun/structured-output) |
-| Handoffs | Not supported: camelRun has no handoffs. Delegate instead, or route in your code; see [Handoffs and multi-agent](#handoffs-and-multi-agent) |
-| `agent.as_tool()` | The `delegate` built-in: `delegate: { agents: ["researcher"] }`. The sub-agent's answer is the call's result; several calls run in parallel. See [Multi-agent](/camelrun/multi-agent#sub-agents-delegate) |
-| Input guardrails | Your code, before `run()`. With `createAgentHandler`, `onSend` can rewrite or refuse a message |
-| Output guardrails | Your code, on `run.text` or `run.output`, before you use it |
-| Tool approval (`needs_approval`), interruptions | `@tool(needs_approval=True)`; the run ends `input_required` and `run.inputs[0].answer(True)` resumes it, from any process, days later if need be. See [Human input](/camelrun/human-input) |
-| `RunContextWrapper` (context for tools) | `context` and `subject` on the agent, plus `user` on each run. Tools get them in `context.identity`, set by your code and never by the model. See [Identity](/camelrun/tools#identity) |
-| Hosted tools: `WebSearchTool` | `builtins=["web_search"]`, plus `x_search` for posts on X. See [Built-ins](/camelrun/tools#built-ins) |
-| `CodeInterpreterTool` | `js_exec`, always on: JavaScript in a sandbox that can call the agent's tools. It has no Python |
-| `FileSearchTool` (vector stores) | No equivalent. Agents have files and file tools, not vector search |
-| `MCPServerStreamableHttp` | `mcpServers` in a [definition](/camelrun/definitions): the runtime calls the server itself. A local MCP server object can be attached with `fromMcpServer` (TypeScript) |
-| Tracing (`trace()`, the traces dashboard) | OpenTelemetry trace export to your own backend (LangSmith, Langfuse, Honeycomb, Datadog, Tempo, any OTLP endpoint): a span per run, model call, tool call and wait, continuing your `traceparent`. See [Observability](/camelrun/observability). Also the event stream (`on_event`, `stream()`), `run.completed` and `usage.recorded` [webhooks](/camelrun/webhooks), and `GET /v1/agents/:id/history` |
-| `max_turns` | `run_limits={"maxResponses": n}` on the agent or a run (at most 1,000 model responses and 2 hours a run by default); a run that reaches it stops with `stopped: "turn_limit"`. `spend_limit={"usd": …}` on a run, or on the agent, bounds what it spends. See [Run limits](/camelrun/models-and-keys#run-limits) |
-| `ModelSettings` (temperature, max_tokens, top_p) | `temperature=` (0 to 2) and `max_output_tokens=` on the agent, a definition or a stateless run, or later with `configure`; a model that takes no temperature is refused with a 400. `thinking_level` is settable too. `top_p` isn't. See [Output length and temperature](/camelrun/models-and-keys#output-length-and-temperature) |
+| `Agent(name, instructions, tools, model)` | `client.agents.upsert(key, { instructions, tools, model })` (`PUT /v2/agents/:key`) |
+| `Runner.run(agent, input)`, `finalOutput` | `agent.run(prompt)` -> `run.text` (`POST /v2/agents/:idOrKey/runs`) |
+| `Runner.run_streamed` | `agent.stream(prompt)` or SSE `GET /v2/agents/:idOrKey/events?after=0&runId=...` |
+| `@function_tool` / `tool()` | `defineTool()` (local WebSocket), HTTP webhook `url`, or `mcpServers` |
+| Sessions (`SQLiteSession`, Redis) | Keyed agents (`PUT /v2/agents/:key`) with automatic compaction and `agent.history()` |
+| `output_type` | `outputSchema` JSON Schema -> `run.output` (with automatic validation and one repair attempt) |
+| `agent.as_tool()` | `builtins: ["delegate"]` (`delegate`, `spawn_agent`, `send_message`, `wait_agent`) |
+| Tool approval (`needs_approval`) | `requiresApproval: true` on a tool, or signed MCP `agent-runtime/approval`; resume with `agent.answerInput()` |
+| `RunContextWrapper` | `toolIdentity: { subject, context }` on the agent + `actor` on each run, signed into MCP runtime JWTs |
+| `WebSearchTool` | `builtins: ["web_search", "web_fetch"]` |
+| `CodeInterpreterTool` | `builtins: ["codemode"]` (QuickJS sandbox) and `builtins: ["bash"]` (persistent Linux session VM over `/workspace`) |
+| `MCPServerStreamableHttp` | `mcpServers` on an agent or definition |
+| `max_turns` | `maxSteps` (`1..100`, default `25`) plus `spendLimitUsd` per agent and per run |
+| Handoffs | Not built-in: use `builtins: ["delegate"]` or route between keyed agents using `POST /v2/decisions` |
 
-## LangGraph
+## LangGraph mapping
 
-| LangGraph | camelRun |
+| LangGraph | camelRun v2 |
 | --- | --- |
-| `create_react_agent(model, tools, prompt)` (LangChain's `create_agent`) | `agents.upsert(key, model=, tools=, instructions=)`: the runtime runs the tool loop |
-| Checkpointer and `thread_id` | The agent's key. One agent per thread: `upsert(f"thread-{thread_id}")` |
-| `graph.get_state(config)` | `agent.history()`, `agent.history_page()` |
-| `interrupt()` in a node or tool | In a tool: `await context.confirm(…)`, `await context.ask(…)`. The model can also ask, with `builtins=["ask_user"]` |
-| `Command(resume=…)` | `run.inputs[0].answer(value)` |
-| `graph.stream(…, stream_mode="messages")` | `agent.stream(text)`, or the agent's events |
-| `response_format`, `with_structured_output` | `run(text, output=Model)` |
-| Supervisor (`create_supervisor`) and subgraphs | A lead agent with the `delegate` built-in, each worker or subgraph a definition. See [Multi-agent](/camelrun/multi-agent#coming-from-langgraph). A swarm (handoffs between agents) is not supported |
-| A custom `StateGraph` | Where the model decides, `delegate`; where your code decides, a sequence of runs, branching on `run.output`. There is no graph DSL; see below |
-| `Send` (map-reduce) | Parallel `delegate` calls in one response, or `asyncio.gather` over runs of several agents |
-| Long-term memory (`Store`) | Files. Mount a shared [volume](/camelrun/files#volumes) in several agents |
-| Time travel (`get_state_history`, replay from a checkpoint) | [Fork](/camelrun/concepts#forking) the agent at an earlier message (`agent.fork(at_message=…)`): a new agent goes on from there. An agent can't be rewound in place |
-| LangSmith | Export traces to LangSmith's OTLP endpoint (`PUT /v1/telemetry`, [preset](/camelrun/observability#presets)); include content to see messages |
-
-## Handoffs and multi-agent
-
-camelRun has no handoffs: an agent cannot pass its conversation to another
-agent, and there is no graph. Use one of these instead.
-
-**Delegate.** The agent hands a task to a sub-agent and gets its answer back as
-the call's result, while the conversation stays with it: the Agents SDK's
-`as_tool`, or a LangGraph supervisor. The sub-agent is an agent of its own, made
-from a definition for each call, and the parent's limits cover it. See
-[Multi-agent](/camelrun/multi-agent).
-
-```python
-await agents.runtime.upsert_definition("billing-specialist", name="Billing specialist",
-    description="Answers questions about invoices, refunds and charges", systemPrompt="You answer billing questions.")
-support = await agents.upsert("support-user-123", instructions="You help customers.",
-    delegate={"agents": ["billing-specialist"]})
-```
-
-Several `delegate` calls in one response run in parallel. To keep one
-specialist's history across calls, name an existing agent instead of a
-definition: `{"agent": f"billing-{user_id}"}`.
-
-**Route.** Your code picks the agent for each message. A small agent with
-structured output can make the decision:
-
-```python
-class Route(BaseModel):
-    team: Literal["billing", "technical", "general"]
-
-router = await agents.upsert("router", instructions="Pick the team that should answer this message.")
-team = (await router.run(message, output=Route)).output.team
-answer = await (await agents.upsert(f"{team}-user-123", instructions=PROMPTS[team])).run(message)
-```
-
-What does not carry over: in a handoff, the receiving agent takes over the
-conversation and sees its history. In camelRun each agent has its own history,
-so pass what the other agent needs in the task or the message.
-
-## Bringing conversations over
-
-Existing conversations can continue in camelRun. Create the agent with its
-history in `initialMessages`, converted to the runtime's message format (user,
-assistant with tool calls, tool results). See [Bringing in existing
-conversations](/camelrun/multi-user#bring-in-existing-conversations).
-
-## What camelRun adds
-
-- **Durable runs.** A run survives your process restarting and camelRun
-  restarting or deploying. A run waiting on a person waits for days at no cost.
-- **Tools anywhere.** Tools run in your process (attached) or behind an HTTPS
-  endpoint (served, for serverless and many workers), and the model can call
-  many of them from code in `js_exec`. See [Tools](/camelrun/tools).
-- **Channels and schedules.** Slack, Telegram, GitHub, email and webhooks
-  can reach an agent directly, and agents can wake themselves. See
-  [Channels](/camelrun/channels) and [Schedules](/camelrun/schedules).
-- **One-off runs.** A [stateless run](/camelrun/stateless-runs) answers a single
-  request with no agent to keep.
+| `create_react_agent` | `client.agents.upsert(key, { model, instructions, tools, builtins })` |
+| Checkpointer + `thread_id` | Agent key (for example `thread-${threadId}`) |
+| `graph.get_state(config)` | `GET /v2/agents/:idOrKey` and `GET /v2/agents/:idOrKey/history` |
+| `interrupt()` / `Command(resume=...)` | `ask_human`, `requiresApproval: true`, or MCP `elicitation/create` -> `POST /v2/agents/:idOrKey/inputs/:inputId` |
+| `graph.stream(..., stream_mode="messages")` | `agent.stream(prompt)` / SSE `GET /v2/agents/:idOrKey/events` |
+| `with_structured_output` | `outputSchema` on `POST /v2/agents/:idOrKey/runs` or `POST /v2/runs` |
+| Custom `StateGraph` / durable multi-step flow | [Replay workflows](/camelrun/workflows) (`POST /v2/agents/:idOrKey/workflows` with `wf.agent`, `wf.parallel`, `wf.bash`, `wf.step`) |
+| Long-term `Store` | CamelFS repositories (`/v2/repos`) and [dreaming](/camelrun/schedules#dreaming-memory-consolidation) (`/workspace/MEMORY.md`) |
+| Time travel (`get_state_history`) | `agent.fork({ key, atSeq })` (`POST /v2/agents/:idOrKey/fork`), which forks both conversation history and the CamelFS repository |

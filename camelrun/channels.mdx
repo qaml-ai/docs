@@ -1,180 +1,105 @@
 ---
-title: 'Put AI agents in Slack, Telegram, GitHub, email and webhooks with camelRun'
+title: 'Channels: connect Slack, email, and HTTP webhooks to camelRun v2 agents'
 sidebarTitle: 'Channels'
-description: 'Let people talk to camelRun AI agents in Slack, Telegram and email, and have agents answer GitHub pull requests, issues and signed webhooks.'
+description: 'Create Slack, email, and HTTP channels at /v2/channels, route inbound messages to thread-keyed agents, and deliver signed outbound replies.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/channels.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/channels.md)
 
-A channel lets people talk to agents from a messaging service (Telegram, Slack
-or email), or has agents answer activity on GitHub. A `webhook` channel
-lets a service that signs its webhooks (Sentry, Linear, Shopify, your own) start
-agents. For a short
-tour, see [Slack AI agents](https://camelai.com/run/slack), [Telegram AI
-bots](https://camelai.com/run/telegram) and [GitHub AI
-agents](https://camelai.com/run/github) on camelRun.
+camelRun v2 channels route inbound messages from **Slack**, **email**, or **HTTP** into thread-keyed durable agents and deliver agent replies back to an outbound URL via a Cloudflare Queue.
 
-Manage channels with `/v1/channels` or the console's Channels page:
+## Create a channel (`POST /v2/channels`)
 
-```bash
-curl https://run.camelai.com/v1/channels \
-  -H "Authorization: Bearer $CAMELAI_API_KEY" -H "Content-Type: application/json" \
-  -d '{"type": "telegram", "credentials": {"botToken": "<from @BotFather>"},
-       "definition": "def_...", "access": {"allow": ["@ada", "123456789"]}}'
+```ts
+const channel = await client.channels.create({
+  kind: "slack", // "slack" | "email" | "http"
+  name: "support-slack",
+  definition: "support-triage",
+  outboundUrl: "https://hooks.slack.com/services/...",
+  secret: process.env.CHANNEL_WEBHOOK_SECRET!,
+});
 ```
 
-Each conversation's agent is made from the channel's `definition`. A channel
-created without one gets an empty definition of its own, which is deleted with
-the channel.
+### Over REST
 
-| Service | Credentials | Messages arrive by | One conversation (one agent) is |
+```bash
+# Create a channel
+curl -s -X POST "https://run.camelai.com/v2/channels" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "http",
+    "name": "helpdesk-bridge",
+    "definition": "support-triage",
+    "agentConfig": {
+      "instructions": "Answer concisely in plain text."
+    },
+    "outboundUrl": "https://app.example.com/webhooks/agent-reply",
+    "secret": "whsec_channel_secret"
+  }'
+
+# List channels
+curl -s "https://run.camelai.com/v2/channels" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+# Delete a channel
+curl -s -X DELETE "https://run.camelai.com/v2/channels/$CHANNEL_ID" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `kind` | `"slack" \| "email" \| "http"` | Channel adapter type (defaults to `"http"`) |
+| `name` | `string` | Human-readable channel name |
+| `definition` | `string` | Optional definition slug applied to agents created for this channel |
+| `agentConfig` | `AgentUpsertInput` | Optional overrides (`model`, `instructions`, `tools`, `mcpServers`, `builtins`, `repoId`, `branch`) merged over the definition |
+| `outboundUrl` | `string` | Optional default URL where replies are POSTed asynchronously |
+| `secret` | `string` | Optional secret sealed at rest, used to verify inbound signatures and sign outbound replies |
+
+## Inbound routing (`POST /v2/channels/:id/inbound`)
+
+Send inbound events to `POST https://run.camelai.com/v2/channels/<channelId>/inbound`.
+
+Authentication for inbound requests:
+
+- Either pass `Authorization: Bearer <tenantApiKey>`, OR
+- If the channel has a `secret`, sign the raw JSON body with HMAC-SHA256 hex in `X-CamelRun-Signature` (or `X-Slack-Signature`).
+
+### Payload extraction by channel kind
+
+| Kind | Thread ID fields (first match) | Prompt text fields | Dynamic reply URL override |
 | --- | --- | --- | --- |
-| `telegram` | `botToken` | Webhook, registered for you | A chat |
-| `slack` | `botToken` (`xoxb-...`), `signingSecret` | Webhook, pasted into the app | A thread started by an @mention, or a DM |
-| `github` | `appId`, `privateKey`, `webhookSecret` | Webhook, pasted into the GitHub App | A pull request or issue |
-| `webhook` | `secret`, optional `replyUrl` | Webhook, pasted into the sending service | Whatever the `key` template names (one agent by default) |
-| `email` | None | SES, on the runtime's domain | An email thread |
+| `slack` | `event.thread_ts`, `event.ts`, `threadId`, `"default"` | `event.text`, `text`, `prompt` | `response_url` |
+| `email` | `inReplyTo`, `threadId`, `messageId`, `from`, `"default"` | Optional `Subject: <subject>\n\n` + `text` / `body` / `prompt` | Uses channel `outboundUrl` |
+| `http` | `threadId`, `conversationId`, `"default"` | `text`, `prompt`, `message` | `replyUrl` |
 
-Discord is not a channel type. Discord bots live in [camelBots](https://bots.camelai.com):
-creating a `discord` or `discord-managed` channel answers 400
-`CHANNEL_TYPE_RETIRED`. A Discord channel made before then is kept as it was:
-`GET /v1/channels` lists it with `disabled: true`, it answers nothing, it can't
-be changed, and `DELETE` removes it.
+- **Slack URL verification**: When `body.type === "url_verification"` with a `challenge` string, camelRun immediately replies `200 { "challenge": "..." }` before signature/agent processing.
+- **Thread-keyed agents**: Each thread automatically maps to an agent keyed as `ch_<sanitizedChannelId>_<sanitizedThreadId>`, so follow-up messages in the same thread continue the same conversation.
 
-Creating a channel checks its credentials with the service. Credentials are
-stored encrypted, and the API returns only masked values.
+### Sending an inbound message with the SDK
 
-## Set up each service
-
-<AccordionGroup>
-  <Accordion title="Telegram">
-    Create a bot with @BotFather and pass its token. camelRun registers the
-    bot's webhook with a random secret that each delivery must echo, and removes
-    it when you delete the channel. `/start` gets the channel's `greeting`
-    without a model call.
-  </Accordion>
-  <Accordion title="Slack">
-    Create an app with the bot scopes `app_mentions:read`, `chat:write`,
-    `im:history`, `channels:history` (and `groups:history` for private
-    channels), `files:read` and `files:write`, and install it. Paste the
-    channel's `webhookUrl` into Event Subscriptions and subscribe to
-    `app_mention`, `message.im` and `message.channels`. Deliveries must carry a
-    valid `X-Slack-Signature` from the signing secret, at most five minutes
-    old. A mention starts a thread and replies go there; later messages in that
-    thread reach its agent without a mention. Slack has no typing indicator for
-    bots.
-  </Accordion>
-  <Accordion title="GitHub">
-    Create a GitHub App with the repository permissions Pull requests (read and
-    write), Issues (read and write), Contents (read) and Metadata (read).
-    Subscribe it to Pull request, Issue comment and Pull request review comment
-    (and Issues, for `issues.opened`), generate a private key, set a webhook
-    secret, and install it. Create the channel with the App ID, the private key
-    and the secret, then paste the channel's `webhookUrl` into the app.
-
-    Each pull request or issue gets its own agent. The prompt describes the
-    event, a pull request's current diff is attached as `pr-<n>.diff`, and the
-    reply is a comment (files are sent as links). Nothing the app does itself
-    starts a turn. The channel's `settings` choose what does:
-
-    | Setting | Default | Meaning |
-    | --- | --- | --- |
-    | `events` | All but `issues.opened` | Some of `pull_request.opened`, `pull_request.reopened`, `pull_request.ready_for_review`, `pull_request.synchronize` (new commits), `issue_comment` and `pull_request_review_comment` (comments that @mention the app), `issues.opened` |
-    | `repos` | Every repository the app is installed on | `owner/repo` or `owner/*` |
-    | `ignoreDrafts` | `true` | Draft pull requests start nothing until marked ready |
-    | `reply` | `comment` | `none`: nothing is posted; the agent acts through its tools |
-    | `authors` | `allowlist` | `members`: repository owners, members and collaborators need no allowlist entry |
-    | `debounceSeconds` | `30` | New commits wait this long for more, so a burst of pushes starts one turn |
-
-    The allowlist takes GitHub logins.
-
-    <Warning>
-      On a public repository, anyone can open pull requests and comments.
-      Treat them as untrusted input, keep `access.public` off, and give the
-      agent's tools no more than the conversation needs.
-    </Warning>
-  </Accordion>
-</AccordionGroup>
-
-<Note>
-  The runtime also supports `email` channels: an address that agents answer
-  mail at, with allowlists, threads and forwarded support mail. They need a
-  runtime with its own mail domain set up to receive mail, so they're available
-  when you [self-host](/camelrun/self-hosting), and not on run.camelai.com.
-</Note>
-
-## What all channels share
-
-- Each external conversation gets its own agent, made on first contact from the
-  channel's definition, at its revision then.
-- Senders must be on the allowlist (`access.allow`) unless the channel sets
-  `access.public`: Telegram user ids or @usernames, Slack member
-  ids (`U0123ABCD`), GitHub logins. Each sender is rate limited (`limits.perSenderPerMinute`,
-  default 10), and the channel has a daily turn cap (`limits.turnsPerDay`,
-  default 1,000).
-- Each message carries its sender as `from`, and tool calls carry a runtime-set
-  `origin` (`{channel, conversationId, sender}`) that tools can authorize
-  against. See [Multi-user](/camelrun/multi-user).
-- Attachments are streamed into the agent's workspace at
-  `uploads/<requestId>/<name>`: up to 10 files a message, 25 MiB each (20 MB
-  on Telegram) and 100 MiB in all. A file too large or that fails to download
-  is left out, and the prompt says so. Voice notes and audio files are
-  transcribed for the model as they arrive: see [Voice](/camelrun/voice).
-- The turn's final answer is sent back when the turn ends, split to the
-  service's message limit (4,096 characters on Telegram, 4,000 on Slack), with a typing indicator meanwhile where the service has one.
-  Channel agents also get a `send_message` tool for updates mid-turn, which
-  can send files too.
-- Files the agent presents follow the reply: up to 10 MB as photos and 50 MB
-  as documents on Telegram, and 100 MiB on Slack. A larger
-  file is sent as a [signed link](/camelrun/files) that works for 24 hours.
-- Messages are recorded durably before they are acknowledged, duplicates are
-  dropped, and replies go through a durable outbox, so each part is sent once.
-- Questions and approvals appear as text, and the next fitting message from an
-  allowed person answers them. See [Human input](/camelrun/human-input).
-
-## Generic webhooks
-
-A `webhook` channel turns each delivery from a service into a prompt. Give it
-the secret the service signs with, then point the service at the channel's
-`webhookUrl`:
-
-```bash
-curl https://run.camelai.com/v1/channels \
-  -H "Authorization: Bearer $CAMELAI_API_KEY" -H "Content-Type: application/json" \
-  -d '{"type": "webhook", "credentials": {"secret": "<the signing secret>"}, "definition": "def_...",
-       "settings": {"signature": {"type": "hmac-sha256", "header": "Sentry-Hook-Signature"},
-                    "key": "sentry-{{data.issue.id}}",
-                    "filter": [{"path": "action", "in": ["created"]}],
-                    "prompt": "Sentry issue {{data.issue.title}} ({{data.issue.web_url}}) was created. Triage it."}}'
+```ts
+const reply = await client.channels.sendInbound(channel.id, {
+  threadId: "ticket-982",
+  text: "How do I export my monthly invoice?",
+});
+console.log(reply);
+// {
+//   ok: true,
+//   channelId: "ch_...",
+//   threadId: "ticket-982",
+//   agentId: "agt_...",
+//   agentKey: "ch_...",
+//   runId: "run_...",
+//   status: "completed",
+//   reply: "..."
+// }
 ```
 
-| Setting | |
-| --- | --- |
-| `signature` | How a delivery proves itself: `{"type": "standard"}` (Standard Webhooks, the default), `{"type": "hmac-sha256", "header", "prefix"?, "encoding"?}` (GitHub, Sentry, Linear, Shopify), or `{"type": "token", "header"}` (GitLab). Unsigned or wrongly signed deliveries get a 401. A signature over a timestamp and the body, such as Stripe's, isn't one of these, so it can't be verified |
-| `key` | Picks the conversation, and so the agent. Deliveries that render to the same key go to the same agent, which keeps its history. Without a key, the channel has one agent. A key with characters other than letters, digits, `_`, `.` and `-`, or longer than 64, is cleaned up and given a hash suffix |
-| `prompt` | What the agent is told. By default, the payload itself, pretty-printed (cut off past 8,000 characters). Either way the whole payload is attached as `payload.json` |
-| `sender` | Who a delivery is from, for `from` and rate limits (default `webhook`), such as `{{actor.email}}` |
-| `filter` | Conditions that must all hold (`path` with `in`, `equals` or `exists`), or the delivery is acknowledged and ignored. Values are compared as text |
-| `idPath`, `idHeader` | Where a delivery's id is, so retries are dropped. Without either, the id is the first of `webhook-id`, `X-Request-Id`, `X-Delivery-Id`, `X-GitHub-Delivery`, `Linear-Delivery` and `Idempotency-Key`, else a hash of the body |
+## Outbound reply delivery
 
-The `hmac-sha256` header holds the HMAC-SHA256 of the raw body, in hex (or
-`"encoding": "base64"`), after the optional prefix: Linear uses
-`Linear-Signature`, Shopify `X-Shopify-Hmac-Sha256` with base64. For
-`standard`, a `whsec_` secret is base64 after the prefix; any other secret is
-used as it is.
+When `outboundUrl` (or `response_url` / `replyUrl` on the inbound message) is set and the run produces reply text, camelRun enqueues an async outbound HTTP `POST`:
 
-Templates are `{{path}}`: a dotted path into the JSON payload
-(`data.items.0.id`), `{{headers.<name>}}` for a request header, or
-`{{body.<path>}}` for a payload field named `headers`. A missing value renders
-as nothing, and an object as JSON. Bodies must be JSON, up to 1 MiB.
-
-There's no conversation to answer, so the agent acts through its tools and the
-turn's end reaches you as a [`run.completed`](/camelrun/webhooks) event. To get
-the reply too, set `credentials.replyUrl`: each reply is POSTed there as
-`{"type": "message", "conversationId", "text"}`, signed per Standard Webhooks
-with the channel's secret, and retried like any channel's messages. Each
-`send_message` goes there too, and files are sent as a link.
-
-A webhook channel is public (`access.public: true`) and allows 60 deliveries a
-minute per sender: the signature is what keeps others out. It still has the
-daily turn cap, and `access` and `limits` can be set as for any channel.
+- For `slack`, the JSON body is `{ "text": replyText, "thread_ts": threadId }`.
+- For `email` and `http`, the JSON body is `{ "channelId", "kind", "threadId", "agentId", "runId", "text", "meta" }`.
+- If the channel has a `secret`, camelRun signs the outbound request with `X-CamelRun-Signature: t=<unixSec>,v1=<hmacSha256Hex>` over `${timestamp}.${payload}`.

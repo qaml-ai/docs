@@ -1,87 +1,77 @@
 ---
-title: 'Self-hosted camelRun configuration (env vars)'
+title: 'Self-hosted camelRun v2 configuration reference'
 sidebarTitle: 'Configuration'
-description: 'Environment variables for a self-hosted camelRun runtime: secrets, models, storage, networking, operations and several tenants.'
+description: 'Cloudflare Worker bindings, secrets, and environment variables, plus camelfsd flags and environment variables for camelRun v2.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/configuration.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/configuration.md)
 
-Everything in the Compose deployment's `.env` reaches the runtime. These are the
-settings a self-hosted runtime uses.
+This page lists every runtime binding, secret, and flag read by the camelRun v2 Worker (`worker/src/types.ts`) and `camelfsd` (`camelfsd/cmd/camelfsd/main.go`).
 
-## Required
+## Cloudflare Worker bindings
 
-| Variable | |
+Configured in `wrangler.jsonc` (or your production Wrangler config):
+
+| Binding | Type | Purpose |
+| --- | --- | --- |
+| `TENANT_DO` | Durable Object (`TenantDO`) | Per-tenant SQLite store for keys, providers, billing, usage, definitions, repos, channels, webhooks, and rate buckets |
+| `AGENT_DO` | Durable Object (`AgentDO`) | Per-agent SQLite store for config, messages, compactions, runs, events, inputs, schedules, workflows, and voice sessions |
+| `VOICE_CALL_DO` | Durable Object (`VoiceCallDO`) | Optional Durable Object class for managed realtime voice calls (`/v2/voice/calls`) |
+| `MEDIA_BUCKET` | R2 Bucket | Optional R2 bucket for generated images, transcriptions, TTS audio, and resized tool images |
+| `EVENTS_QUEUE` | Queue producer & consumer | Optional Cloudflare Queue for async webhook and channel reply delivery |
+| `IMAGES` | Cloudflare Images binding | Optional binding used to scale down oversized image attachments before model calls |
+| `SVG_RENDERER` | Service Fetcher | Optional Worker service binding backing `POST /v2/images/render` and the `render_image` built-in |
+
+## Worker secrets and environment variables
+
+Store secrets with `wrangler secret put` or `--secrets-file` (kept outside version control). Never commit production secrets to `wrangler.jsonc`.
+
+### Core security and CamelFS
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `ADMIN_SECRET` | Yes | Shared secret checked in `X-Admin-Key` for `POST /v2/tenants` and `POST /v2/billing/credits` |
+| `VAULT_SECRET` | Yes | Master key used to derive the AES-GCM key sealing provider keys, agent tokens, webhook secrets, and channel secrets |
+| `CAMELFS_URL` | Yes | Base HTTP(S) URL of the `camelfsd` service (for example `http://127.0.0.1:8790` locally) |
+| `CAMELFS_SIGNING_KEY` | Production | Ed25519 signing key formatted as `<kid>:<base64url-ed25519-seed>` (or PKCS8 PEM) used to mint short-lived `camelfs+jwt` tokens |
+| `CAMELFS_DEV_TOKEN` | Dev only | Shared bearer fallback for local `camelfsd` development when `CAMELFS_SIGNING_KEY` is unset |
+| `TOOL_IDENTITY_ISSUER` | For signed MCP | Issuer URL placed in `iss` of runtime tool JWTs (for example `https://run.camelai.com/v2`) |
+| `TOOL_IDENTITY_PRIVATE_JWK` | For signed MCP | JSON Ed25519 private JWK (`kty: "OKP"`, `crv: "Ed25519"`, `x`, `d`, `kid`). Public half is served at `GET /v2/.well-known/jwks.json` |
+
+### Models, providers, and voice
+
+| Variable | Description |
 | --- | --- |
-| `AGENT_TENANT`, `AGENT_OPERATOR_TOKEN` | The one tenant the runtime serves, and that tenant's operator token (at least 24 characters). Your application sends the token as `Authorization: Bearer` |
-| `AGENT_SESSION_SECRET` | 32 random bytes, hex. Keep it: changing it invalidates agents' tokens and signed links |
-| `AGENT_SECRETS_KEY` | 32 random bytes, hex. Encrypts stored provider keys; changing it makes them unreadable |
-| `AGENT_PUBLIC_URL` | The URL your application and tool servers reach the runtime at. Signed links and identity tokens name it |
-| `AGENT_DATABASE_URL` | Postgres. The Compose file sets it for its own database, with `POSTGRES_PASSWORD` |
+| `DEFAULT_MODEL` | Default model ID when an agent or run omits `model` (code fallback: `azure/gpt-6.2-sol`) |
+| `AZURE_OPENAI_SOL_ENDPOINT` | Azure OpenAI resource endpoint serving the `gpt-6.2-sol` deployment |
+| `AZURE_OPENAI_SOL_API_KEY` | API key for the platform Azure `gpt-6.2-sol` deployment |
+| `OPENAI_API_KEY` | Platform OpenAI API key (models, transcription, speech, images, moderation, realtime voice) |
+| `ANTHROPIC_API_KEY` | Platform Anthropic API key |
+| `GEMINI_API_KEY` | Platform Google Gemini API key |
+| `OPENROUTER_API_KEY` | Platform OpenRouter API key |
+| `ELEVENLABS_API_KEY` | Platform ElevenLabs API key (voice search and realtime calls) |
+| `VOICE_OPENAI_BASE_URL` | Optional base URL override for OpenAI Realtime API |
+| `VOICE_ELEVENLABS_BASE_URL` | Optional base URL override for ElevenLabs API |
+| `VOICE_PUBLIC_URL` | Optional public base URL used for ElevenLabs callback URLs |
+| `AGENT_VOICE_SESSIONS_PER_TENANT` | Maximum concurrent active voice calls per tenant (default `50`) |
 
-Generate the secrets with `openssl rand -hex 32`.
+## `camelfsd` flags and environment variables
 
-## Models
+Each flag accepts a matching `CAMELFSD_*` environment variable:
 
-| Variable | |
-| --- | --- |
-| `AGENT_TENANT_API_KEYS` | The tenant's provider keys as JSON, such as `{"anthropic": "sk-ant-...", "openrouter": "sk-or-..."}`. Optional: keys can also be stored later with `PUT /v1/providers/{provider}/key`, or per key scope |
-| `AGENT_PROVIDER`, `AGENT_MODEL` | The default model for agents that name none, such as `anthropic` and `claude-sonnet-5-5` |
-| `AGENT_MODEL_FALLBACKS` | Defaults after it, as comma-separated `provider/model` references. An agent that names no model gets the first its tenant has a key for |
-
-## Storage
-
-| Variable | |
-| --- | --- |
-| `AGENT_STORAGE` | `file` (default, one node only), `shared-file` (several processes on one filesystem), or `s3` |
-| `AGENT_S3_BUCKET`, `AGENT_S3_PREFIX` | The bucket, with `s3` storage |
-| `AGENT_S3_ENDPOINT`, `AGENT_S3_FORCE_PATH_STYLE` | An S3-compatible service instead of AWS S3, and `true` for path-style requests |
-| `AGENT_GC_ENABLED`, `AGENT_GC_DRY_RUN` | Storage garbage collection (off by default), and `true` to only log what it would delete |
-
-## Networking
-
-| Variable | |
-| --- | --- |
-| `AGENT_BROWSER_URL` | Where browsers reach the runtime, as browser tokens say. Defaults to `AGENT_PUBLIC_URL`; empty for a private runtime browsers read through your application |
-| `AGENT_OUTBOUND_ALLOW_ORIGINS` | Exact origins (`scheme://host:port`, comma-separated) of your own services the runtime may call despite the private-address guard, over `http` too. Never used by `web_fetch` or `web_search` |
-| `AGENT_OUTBOUND_BLOCK_CIDRS` | Extra ranges no tool source may reach, such as your VPC's CIDR |
-| `AGENT_NODE_URL` | This node's address for forwarding between nodes, when running several |
-| `HOST`, `PORT` | Where the runtime listens. Default `127.0.0.1:8790` outside the container |
-
-## Operations
-
-| Variable | |
-| --- | --- |
-| `AGENT_DRAIN_TIMEOUT_MS` | How long a stop waits for running turns before handing them off. Default 100,000 |
-| `AGENT_MAX_RESUMES` | How many times a turn resumes after losing its node (default 2); the next loss fails the run with `resume_limit`. Handoffs at a step boundary don't count |
-| `AGENT_DATABASE_POOL_SIZE` | Database connections per node. Default 10 |
-| `AGENT_TOOL_SEARCH` | Ranking for `tools.search`: `keyword` (default), or `embeddings` with an embeddings API key |
-
-## Account mail
-
-Optional. With a sender, people can reset a forgotten password by email, and
-[scheduled agents](/camelrun/schedules) can email their reports. Without it,
-schedules with `email` are refused; schedules without email are unaffected.
-
-| Variable | |
-| --- | --- |
-| `AGENT_ACCOUNT_EMAIL_FROM` | The sender: a verified Amazon SES identity |
-| `AGENT_ACCOUNT_EMAIL_PROVIDER` | `ses` (default), with the runtime's AWS credentials and `AWS_REGION`, allowed `ses:SendEmail`. `log` writes each link to the log instead and sends no mail, so scheduled email needs `ses` |
-| `AGENT_ACCOUNT_EMAIL_NAME`, `AGENT_ACCOUNT_EMAIL_CONFIGURATION_SET` | The sender's display name (default `camelRun`), and an SES configuration set to send with |
-
-## Several tenants
-
-Instead of `AGENT_TENANT` and `AGENT_OPERATOR_TOKEN`, give a tenants file as
-`AGENT_TENANTS_FILE` (a mounted path) or `AGENT_TENANTS_JSON` (inline). It is
-re-read on `SIGHUP`:
-
-```json
-{"tenants": {
-  "acme": {"tokenSha256": "<sha256 of the operator token>", "apiKeys": {"anthropic": "sk-ant-..."}},
-  "globex": {"tokenSha256": "...", "maxAgents": 50, "maxMonthlyCost": 500}
-}}
-```
-
-Each tenant's `tokenSha256` is the SHA-256 hex digest of its operator token.
-Optional fields include `maxAgents` (agents awake at once), `maxWatchers` and
-`maxMonthlyCost`.
+| Flag | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `--listen` | `CAMELFSD_LISTEN` | `127.0.0.1:8790` | HTTP listen address |
+| `--data-dir` | `CAMELFSD_DATA_DIR` | `./data` | Data directory for local backend and VM sockets/workspaces |
+| `--backend` | `CAMELFSD_BACKEND` | `local` | Storage backend: `local` (SQLite + FS) or `aws` (DynamoDB + S3) |
+| `--vm-driver` | `CAMELFSD_VM_DRIVER` | `local` | VM driver: `local`, `firecracker`, or `remote` |
+| `--public-keys` | `CAMELFSD_PUBLIC_KEYS` | (empty) | Comma-separated `<kid>:<base64url-32-byte-ed25519-pubkey>` entries verifying Worker JWTs |
+| `--dev-token` | `CAMELFSD_DEV_TOKEN` | (empty) | Shared bearer token for local development |
+| `--host-token` | `CAMELFSD_HOST_TOKEN` | (empty) | Shared token authenticating outbound compute hosts |
+| `--s3-bucket` | `CAMELFSD_S3_BUCKET` | (empty) | S3 bucket for content-addressed trees and blobs (`--backend=aws`) |
+| `--ddb-repos-table` | `CAMELFSD_DDB_REPOS_TABLE` | `camelfs-repos` | DynamoDB table for lineages, refs, and leases (`PK`, `SK`) |
+| `--ddb-vms-table` | `CAMELFSD_DDB_VMS_TABLE` | `camelfs-vms` | DynamoDB table for VM sessions, exec receipts, and hosts (`PK`, `SK`) |
+| `--firecracker-bin` | `CAMELFSD_FC_BIN` | `firecracker` | Path to the `firecracker` binary |
+| `--firecracker-jailer` | `CAMELFSD_FC_JAILER` | (empty) | Path to the matching Firecracker `jailer` binary |
+| `--firecracker-kernel` | `CAMELFSD_FC_KERNEL` | (empty) | Absolute path to the Firecracker guest kernel image |
+| `--firecracker-rootfs` | `CAMELFSD_FC_ROOTFS` | (empty) | Absolute path to the Firecracker guest rootfs ext4 image |

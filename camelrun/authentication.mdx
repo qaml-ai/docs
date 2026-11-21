@@ -1,77 +1,80 @@
 ---
-title: 'camelRun API authentication: keys, tokens and OAuth'
+title: 'camelRun v2 authentication: API keys, agent tokens, and runtime JWTs'
 sidebarTitle: 'Authentication'
-description: 'How to authenticate to camelRun: API keys for your servers, agent tokens, browser tokens for users, and OAuth for coding agents over MCP.'
+description: 'How to authenticate to camelRun v2 with tenant API keys (cr_live_), scoped agent tokens (agt_tok_), admin keys, and runtime tool identity JWTs.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/authentication.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/authentication.md)
 
-Every request to `https://run.camelai.com` sends a token as
-`Authorization: Bearer <token>`. Which token depends on who is calling.
+camelRun v2 uses three credential types, each formatted to route directly to the target tenant or agent Durable Object without a central database lookup.
 
-| Token | Looks like | Who holds it | What it can do |
-| --- | --- | --- | --- |
-| **API key** | `art_...` | Your servers | Everything in your account: create, run and delete agents, manage definitions, keys, channels and webhooks |
-| **Agent token** | Returned when an agent is made | The SDK, on your server | Run that one agent and nothing else |
-| **Browser token** | Minted per user | A browser | Read one agent's events, state, history and inputs for up to an hour |
-| **OAuth access token** | Issued to MCP clients | A coding agent | Act as your account at `/mcp`. In the REST API, only agents, runs, definitions, workspaces, inputs and reads of the account (see [below](#oauth-for-coding-agents)) |
+## 1. Tenant API keys (`cr_live_...`)
 
-## API keys
+Format: `cr_live_<tenantId>.<id>_<secret>`
 
-Create API keys in the [console](https://run.camelai.com/console) under
-[**API keys**](https://run.camelai.com/console/tokens), or with `POST /v1/tokens`. Each key has full access to your
-account, so give each application or script its own and revoke any you no
-longer use.
-
-The SDKs and the CLI read `CAMELAI_API_KEY` from the environment:
+Send as an HTTP Bearer header:
 
 ```bash
-export CAMELAI_API_KEY=art_...
-curl https://run.camelai.com/v1/me -H "Authorization: Bearer $CAMELAI_API_KEY"
+Authorization: Bearer cr_live_tnt_0123456789abcdef.a1b2c3d4e5f6_...
 ```
 
-`GET /v1/me` returns your `tenant` id (which [served tools](/camelrun/tools#served-tools)
-need) and your `defaultModel`.
+Tenant API keys grant full access to all tenant routes: managing tokens, providers, key scopes, definitions, repos, agents, stateless runs, decisions, channels, media, voice calls, webhooks, billing, and usage. Keep them strictly on your server.
 
-<Warning>
-  Never put an API key in browser code, a mobile app, or a repository. Browsers
-  get [browser tokens](/camelrun/browser) instead.
-</Warning>
+### Manage tenant API keys (`/v2/tokens`)
 
-## Agent tokens
+```ts
+// Create an additional key
+const created = await client.tokens.create({ name: "ci-worker", scopes: ["*"] });
+console.log(created.token); // shown once
 
-When an agent is made, `POST /v1/agents` returns its `id` and `token`. The SDKs
-use the token for the agent's own connection (`/clients/{id}/...`), and keep it
-out of logs and JSON. You rarely need it yourself: upserting by key with your API
-key gets the agent again. An agent's token can't change what only the account
-may, such as `keyScope`, `spendLimit` or `modelHeaders`.
+// List keys (returns prefixes and metadata, never full secrets)
+const keys = await client.tokens.list();
 
-## Browser tokens
+// Revoke a key
+await client.tokens.delete(created.id);
+```
 
-`POST /v1/agents/{id}/browser-tokens` mints a token that reads one agent, from
-any origin, for 5 to 3,600 seconds (default 900). See
-[Show an agent in a browser](/camelrun/browser).
+| Endpoint | Description |
+| --- | --- |
+| `POST /v2/tokens` | Mint a new tenant API key (`{ name?, scopes? }`), returns `201` with `token` shown once |
+| `GET /v2/tokens` | List active tenant API keys (`{ tokens }`) |
+| `DELETE /v2/tokens/:id` | Revoke a tenant API key |
+| `GET /v2/me` | Verify the key and inspect tenant ID, name, balance, tier, and concurrency |
 
-## OAuth for coding agents
+## 2. Scoped agent tokens (`agt_tok_...`)
 
-The hosted MCP server at `https://run.camelai.com/mcp` signs clients in with
-OAuth 2.1, as MCP's authorization spec describes. Access tokens last an hour,
-and refresh tokens last 30 days and rotate on each use. Connected apps appear on
-the console's **API keys** page under **Connected apps**, where you revoke them (or
-`DELETE /v1/oauth/grants/{id}`). See [CLI and MCP server](/camelrun/cli#connect-your-coding-agent).
+Format: `agt_tok_<tenantId>.<agentId>.<secret>`
 
-In the REST API, an OAuth access token reaches your agents (not their tokens)
-with their runs, inputs, schedules and mounts, stateless runs, definitions,
-workspaces, and images, transcription and speech, and reads your models,
-providers, usage and billing. It can't make a credential (API, agent or browser
-tokens, signed links) or send your data somewhere new (webhooks, trace export,
-channels, provider keys and endpoints), and volumes, computers and the account
-export are closed to it too: each answers `403`. Revoking the grant leaves no
-access behind.
+Returned as `agentToken` when you upsert (`PUT /v2/agents/:key`) or fork (`POST /v2/agents/:idOrKey/fork`) an agent. Send via `Authorization: Bearer agt_tok_...` or via `?token=agt_tok_...` on SSE (`GET /v2/agents/:idOrKey/events`) and WebSocket (`GET /v2/agents/:idOrKey/ws`, `GET /v2/voice/sessions/:id/ws`) endpoints.
 
-## Identity tokens for your servers
+What an agent token **can** do (for that one agent only):
 
-When camelRun calls your [served tools](/camelrun/tools#served-tools), it sends
-its own signed token (an EdDSA JWT) saying which agent the call is for and who is
-acting. Verify it against `https://run.camelai.com/.well-known/jwks.json`.
-See [Identity](/camelrun/tools#identity).
+- Read agent state (`GET /v2/agents/:idOrKey`), runs, history, events, schedules, and pending inputs
+- Start runs (`POST /v2/agents/:idOrKey/runs` without `actor`), abort runs, compact/reset context, run workflows, trigger dreaming
+- Open WebSocket tool/event sessions (`/v2/agents/:idOrKey/ws`) and voice sessions (`/v2/voice/sessions`)
+- Answer standard `ask_human` and `requiresApproval` inputs (`POST /v2/agents/:idOrKey/inputs/:inputId`) on non-actor runs
+
+What an agent token **cannot** do (returns `403 forbidden`):
+
+- Access any other agent (`403 forbidden`)
+- Modify agent configuration (`PUT /v2/agents/:key`, `PATCH /v2/agents/:idOrKey/model`, `PATCH /v2/agents/:idOrKey/spend-limit`, `PUT /v2/agents/:idOrKey/repo`), fork, delete, or import history
+- Create or delete schedules
+- Set `actor` on runs or respond to actor-bound runs or signed MCP tool approvals/elicitations
+- Access tenant management routes (`/v2/tokens`, `/v2/providers`, `/v2/definitions`, `/v2/repos`, `/v2/billing`, `/v2/usage`, `/v2/webhooks`, `/v2/channels`, `/v2/runs`, `/v2/decisions`, media endpoints)
+
+## 3. Operator admin key (`X-Admin-Key`)
+
+Self-hosted and platform operators supply `X-Admin-Key: <ADMIN_SECRET>` on bootstrap and credit-grant routes:
+
+- `POST /v2/tenants`: Create a new tenant (`{ name, initialCreditsUsd?, tier?, monthlyCapUsd?, concurrencyLimit?, rateLimitRpm? }`), returning `201 { tenantId, name, apiKey, balanceUsd }`.
+- `POST /v2/billing/credits`: Add credits idempotently (`{ tenantId?, amountUsd, refId, note? }`).
+
+## 4. Runtime tool identity JWTs (`GET /v2/.well-known/jwks.json`)
+
+When an agent calls a remote MCP server configured with `auth: { type: "runtime" }`, camelRun signs a 2-minute EdDSA (`Ed25519`) JWT in `Authorization: Bearer <jwt>`. Your MCP server verifies it using the public JWK set published at:
+
+```bash
+curl -s "https://run.camelai.com/v2/.well-known/jwks.json"
+```
+
+See [Tools](/camelrun/tools#verifying-runtime-tool-identity-jwts) for the full list of JWT claims and verification guidance.

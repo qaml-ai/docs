@@ -1,246 +1,187 @@
 ---
-title: 'camelRun REST API reference'
-sidebarTitle: 'REST API'
-description: 'Create camelRun agents, send prompts, poll runs and read events over HTTP: the REST API''s endpoints and conventions.'
+title: 'camelRun v2 REST and WebSocket API reference'
+sidebarTitle: 'REST and WebSocket API'
+description: 'Complete reference for every camelRun v2 HTTP and WebSocket endpoint under /v2/*: tenants, providers, definitions, CamelFS repos, agents, runs, voice, channels, media, and webhooks.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/api.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/api.md)
 
-The REST API is served under `https://run.camelai.com/v1`. The full
-specification is [`/v1/openapi.json`](https://run.camelai.com/v1/openapi.json)
-(OpenAPI 3). Every request sends `Authorization: Bearer <API key>`; see
-[Authentication](/camelrun/authentication).
+Base URL: `https://run.camelai.com` (all API routes live under `/v2/*`).
 
-<Tip>
-  The SDKs wrap all of this, including tool calls over the agent's own
-  connection, which REST alone can't serve. Use REST for languages without an
-  SDK, and for scripts.
-</Tip>
-
-## Create an agent
-
-```bash
-curl https://run.camelai.com/v1/agents \
-  -H "Authorization: Bearer $CAMELAI_API_KEY" -H "Content-Type: application/json" \
-  -H "Idempotency-Key: support-triage" \
-  -d '{"model": "anthropic/claude-sonnet-5-5", "systemPrompt": "Be concise.", "builtins": ["web_search"]}'
-```
+All JSON responses use `application/json`. Errors use the standard envelope:
 
 ```json
-{"id": "client_...", "token": "...", "expiresAt": null}
+{ "error": { "code": "...", "message": "..." } }
 ```
 
-The `Idempotency-Key` is the agent's key: the same key returns the same agent,
-brought to the configuration you send. The body takes `name`, `type`, `model`,
-`systemPrompt`, `systemPromptAppend`, `thinkingLevel`, `maxOutputTokens`,
-`temperature`, `dataCollection`, `builtins`, `delegate`, `mcpServers`,
-`definition`, `workspaceId`, `subject`, `context`, `keyScope`, `spendLimit`,
-`bucket`, `runLimits`, `modelHeaders`, `mounts`, `remount`, `fileTools`,
-`codeMode`, `ttlSeconds`, `idleTtlSeconds`, `prompt` (a first prompt, run once the agent is made), and `initialMessages` or
-`importMessages` (a conversation in Anthropic's or OpenAI's format). An unknown
-field is refused with a 400.
+## Health and discovery
 
-It also takes `prompt`, a first message with the same body as
-`POST /v1/agents/{id}/prompt`. The answer then carries `prompt`: the request to
-poll, or `{error}` if it was refused. The agent is made either way.
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `GET /healthz` | None | Worker health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
+| `GET /v2` | None | v2 root health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
+| `GET /v2/health` | None | v2 health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
+| `GET /v2/.well-known/jwks.json` | None | Public Ed25519 JWKS for verifying runtime MCP tool JWTs (`Cache-Control: public, max-age=60`) |
 
-## Send a message and get the result
+## Tenants, tokens, providers, models, and billing
 
-```bash
-curl https://run.camelai.com/v1/agents/$AGENT/prompt \
-  -H "Authorization: Bearer $CAMELAI_API_KEY" -H "Content-Type: application/json" \
-  -d '{"text": "Which tickets look urgent?", "requestId": "msg-8812", "from": {"id": "u_42", "name": "Ada"}}'
-```
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v2/tenants` | Admin (`X-Admin-Key`) | Provision a tenant (`{ name, initialCreditsUsd?, tier?, monthlyCapUsd?, concurrencyLimit?, rateLimitRpm? }`) -> `201 { tenantId, name, apiKey, balanceUsd }` |
+| `GET /v2/me` | Tenant | Tenant profile, balance, tier, and `busyAgents: { active, limit }` |
+| `POST /v2/tokens` | Tenant | Create API key (`{ name?, scopes? }`) -> `201 { id, name, token, prefix, scopes, createdAt }` |
+| `GET /v2/tokens` | Tenant | List API keys (`{ tokens }`) |
+| `DELETE /v2/tokens/:id` | Tenant | Revoke API key (`{ deleted: true }`) |
+| `PUT /v2/providers/:provider` | Tenant | Seal provider credentials (`{ apiKey?, baseUrl?, modelAliases?, headers?, apiStyle? }`) |
+| `GET /v2/providers` | Tenant | List configured providers (metadata only, no secrets) |
+| `DELETE /v2/providers/:provider` | Tenant | Remove a provider credential |
+| `PUT /v2/key-scopes/:scope/providers/:provider` | Tenant | Seal provider credentials inside a named key scope (`1..100` chars) |
+| `GET /v2/key-scopes/:scope/providers` | Tenant | List providers in a key scope (`{ scope, providers }`) |
+| `DELETE /v2/key-scopes/:scope/providers/:provider` | Tenant | Delete one provider from a key scope |
+| `DELETE /v2/key-scopes/:scope` | Tenant | Delete an entire key scope |
+| `GET /v2/models` | Tenant | List catalog and alias models (`?provider=&available=true&keyScope=`) |
+| `GET /v2/usage` | Tenant | Daily usage rows (`?days=30`, clamped `1..365`) -> `{ days: [...] }` |
+| `GET /v2/billing` | Tenant | `{ balanceUsd, monthlyCapUsd, busyAgents, usage }` |
+| `POST /v2/billing/credits` | Admin (`X-Admin-Key`) | Idempotently grant credits (`{ tenantId?, amountUsd, refId, note? }`) |
 
-The prompt answers `202` with the request record. `requestId` is optional; it
-makes the prompt idempotent, so sending the same one again returns the same run.
-Other fields are `files`, `metadata`, `whileRunning` (`queue` or `steer`),
-`spendLimit`, `runLimits`,
-`bucket`, `allowDisconnected` and `output` (`{schema}`, for
-[structured output](/camelrun/structured-output)).
+## Definitions
 
-Read the request with `?wait=25`: it answers as soon as the run ends, or after
-25 seconds with `state: "running"`, and you ask again:
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `PUT /v2/definitions/:slug` | Tenant | Create or update a reusable agent definition |
+| `GET /v2/definitions` | Tenant | List all definitions (`{ definitions }`) |
+| `GET /v2/definitions/:slug` | Tenant | Get a single definition (`404` if missing) |
+| `DELETE /v2/definitions/:slug` | Tenant | Delete a definition (`{ deleted: true }`) |
 
-```bash
-curl "https://run.camelai.com/v1/agents/$AGENT/requests/msg-8812?wait=25" \
-  -H "Authorization: Bearer $CAMELAI_API_KEY"
-```
+## CamelFS repositories (`/v2/repos`)
+
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v2/repos` | Tenant | Create repo (`{ name? }`) -> `201 { repoId, name, lineage, defaultRef, commit, ... }` |
+| `GET /v2/repos` | Tenant | List tenant repos (`{ repos }`) |
+| `GET /v2/repos/:repoId` | Tenant | Get repo metadata and `refs` |
+| `DELETE /v2/repos/:repoId` | Tenant | Stop active VMs and delete repo |
+| `GET /v2/repos/:repoId/files` | Tenant | Read one file (`?path=<required>&at=&offset=&limit=`) |
+| `GET /v2/repos/:repoId/read-all` | Tenant | Read all files under optional `?path=` at `?at=` (max 1,000 files / 16 MiB) -> `{ commit, files }` |
+| `POST /v2/repos/:repoId/write` | Tenant | Atomic write (`{ ref?, expectedCommit?, holder?, author?, message?, puts?, deletes?, moves? }`) -> `{ commit, tree, changed, totalBytes }` |
+| `GET /v2/repos/:repoId/ls` | Tenant | List entries (`?at=&path=&recursive=1\|0&glob=`) -> `{ commit, entries }` |
+| `POST /v2/repos/:repoId/grep` | Tenant | Regex search (`{ pattern, at?, pathPrefix?, maxMatches? }`) -> `{ commit, matches }` |
+| `GET /v2/repos/:repoId/history` | Tenant | Commit log (`?ref=&limit=20`) -> `{ commits }` |
+| `POST /v2/repos/:repoId/fork` | Tenant | Fork repo (`{ name?, sourceRef?, atCommit? }`) -> `201` new repo |
+| `POST /v2/repos/:repoId/restore` | Tenant | Restore branch (`{ targetCommit, ref?, message? }`) -> `{ commit, tree }` |
+
+## Durable keyed agents (`/v2/agents`)
+
+`:idOrKey` accepts either the agent's key or its ID (`agt_...`).
+
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `PUT /v2/agents/:key` | Tenant | Upsert agent config (`201` created, `200` updated). Optional `prompt` starts an initial run in the same request. Returns `{ id, key, agentToken, repoId, branch, model, created, run? }`. |
+| `GET /v2/agents` | Tenant | List tenant agents (`{ agents }`) |
+| `GET /v2/agents/:idOrKey` | Tenant or Agent | Full `AgentConfig` plus `status`, `activeRunId`, `messageCount`, `lastRun` |
+| `PATCH /v2/agents/:idOrKey/model` | Tenant | Compare-and-swap idle model update (`{ model, expectedModel, keyScope? }`) |
+| `PATCH /v2/agents/:idOrKey/spend-limit` | Tenant | Compare-and-swap idle spend limit update (`{ spendLimitUsd, expectedSpendLimitUsd }`) |
+| `PUT /v2/agents/:idOrKey/repo` | Tenant | Ensure a repository is provisioned for the agent |
+| `DELETE /v2/agents/:idOrKey` | Tenant | Destroy agent Durable Object and index entry (`{ deleted: true }`) |
+| `POST /v2/agents/:idOrKey/runs` | Tenant or Agent | Start a run (`{ prompt, actor?, keyScope?, files?, idempotencyKey?, whileRunning?, wait?, outputSchema?, maxSteps?, spendLimitUsd? }`). Note: `actor` requires Tenant auth; `spendLimitUsd` requires `whileRunning: "queue"`. |
+| `GET /v2/agents/:idOrKey/runs` | Tenant or Agent | `{ cursor, activeRunId, runs }` |
+| `GET /v2/agents/:idOrKey/runs/:runId` | Tenant or Agent | Get a `RunRecord` (add `?by=idempotency-key` to look up by `idempotencyKey`) |
+| `POST /v2/agents/:idOrKey/abort` | Tenant or Agent | Abort active run and optionally keep queued runs (`{ keepQueued?: boolean }`) -> `{ aborted: true, cancelledRunIds }` |
+| `GET /v2/agents/:idOrKey/events` | Tenant or Agent (or `?token=`) | SSE stream when `Accept: text/event-stream` (`?after=0&runId=&follow=1`, supports `Last-Event-ID`), or JSON page (`?after=0\|latest&runId=`) |
+| `GET /v2/agents/:idOrKey/ws` | Tenant or Agent (or `?token=`) | Hibernatable WebSocket for live events and bidirectional local tool calls (`register_tools`, `tool_call`, `tool_result`, `ping`/`pong`) |
+| `GET /v2/agents/:idOrKey/history` | Tenant or Agent | Conversation history (`?after=0&limit=50` or `?before=latest\|<seq>&limit=50`) -> `{ messages, compaction, nextAfter, nextBefore? }` |
+| `GET /v2/agents/:idOrKey/history/import` | Tenant | Read v1 history import proof (`Cache-Control: no-store`) |
+| `PUT /v2/agents/:idOrKey/history/import` | Tenant | Import v1 conversation history into a fresh agent |
+| `PUT /v2/agents/:idOrKey/history/import/chunk` | Tenant | Append a chunked v1 history import (max 1 MiB per chunk) |
+| `POST /v2/agents/:idOrKey/compact` | Tenant or Agent | Compact history (`{ summary?, keepLast? }`) -> `{ summary, upToSeq, compactedCount }` |
+| `POST /v2/agents/:idOrKey/reset-context` | Tenant or Agent | Reset active context (`{ summary?, keepLast? }`) -> `{ ok: true, upToSeq, summary }` |
+| `POST /v2/agents/:idOrKey/fork` | Tenant | Fork agent and CamelFS repo (`{ key?, atSeq? }`) |
+| `GET /v2/agents/:idOrKey/inputs` | Tenant or Agent | List runs with pending inputs (`{ runs }`) |
+| `POST /v2/agents/:idOrKey/inputs/:inputId` | Tenant or Agent | Respond to a pending input (`{ approved?, answer?, wait?, actor? }`). Signed MCP inputs and actor-bound runs require Tenant auth. |
+| `POST /v2/agents/:idOrKey/schedules` | Tenant | Create schedule (`{ prompt, intervalSeconds?, cronExpr? \| cron? }`) -> `201` |
+| `GET /v2/agents/:idOrKey/schedules` | Tenant or Agent | List schedules (`{ schedules }`) |
+| `DELETE /v2/agents/:idOrKey/schedules/:scheduleId` | Tenant | Delete schedule (`{ deleted: true }`) |
+| `POST /v2/agents/:idOrKey/workflows` | Tenant or Agent | Execute replay workflow (`{ code, idempotencyKey?, wait? }`) -> `200` (completed) or `422` (failed) |
+| `POST /v2/agents/:idOrKey/dream` | Tenant or Agent | Run memory consolidation to `/workspace/MEMORY.md` |
+
+### `PUT /v2/agents/:key` request body
 
 ```json
-{"id": "msg-8812", "method": "prompt", "state": "completed",
- "outcome": {"result": {"reply": "Tickets 4411 and 4417...", "replyIndex": 5, "messages": 6,
-                        "error": null, "files": [],
-                        "toolCalls": [{"tool": "helpdesk__list_tickets", "toolCallId": "call_1", "ok": true}]}}}
+{
+  "model": "azure/gpt-6.2-sol",
+  "keyScope": null,
+  "instructions": "Be concise.",
+  "definition": "optional-slug",
+  "tools": [
+    {
+      "name": "lookupOrder",
+      "description": "Look up an order",
+      "parameters": { "type": "object", "properties": { "orderId": { "type": "string" } }, "required": ["orderId"] },
+      "url": "https://app.example.com/tools/lookup-order",
+      "headers": { "X-Secret": "..." },
+      "requiresApproval": false
+    }
+  ],
+  "mcpServers": [
+    {
+      "name": "app",
+      "url": "https://app.example.com/mcp",
+      "auth": { "type": "runtime" },
+      "audience": "https://app.example.com/mcp",
+      "allowTools": ["read_project"]
+    }
+  ],
+  "toolIdentity": { "subject": "user_42", "context": { "orgId": "org_1" } },
+  "builtins": ["files", "images", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human"],
+  "queue": { "mode": "each", "windowMs": 0 },
+  "repoId": "repo_...",
+  "branch": "refs/heads/main",
+  "spendLimitUsd": 10,
+  "idleTtlSeconds": 86400,
+  "dreaming": { "enabled": false, "idleSeconds": 3600 }
+}
 ```
 
-An ended request with `error` set failed; `stopped: "input_required"` means it
-waits on a person. See [Run outcomes](/camelrun/events#run-outcomes). Instead of
-polling, you can register a [webhook](/camelrun/webhooks) for `run.completed`
-and `run.failed`.
+## Stateless runs and decisions
 
-## List agents
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v2/runs` | Tenant | One-shot stateless run (`{ input, model?, instructions?, outputSchema?, tools?, maxSteps? }`) |
+| `POST /v2/decisions` | Tenant | Calibrated classification (`{ input, choices, instructions?, model? }`) -> `{ choice, confidence, scores, costUsd }` |
 
-`GET /v1/agents` without parameters returns every agent. For an account with
-many, page and filter:
+## Voice calls and sessions
 
-```bash
-curl -si "https://run.camelai.com/v1/agents?limit=50&status=failed&subAgents=exclude" \
-  -H "Authorization: Bearer $CAMELAI_API_KEY"
-```
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v2/voice/calls` | Tenant or Agent | Start a managed OpenAI or ElevenLabs voice call -> `201` with `connect` |
+| `GET /v2/voice/calls` | Tenant | List calls (`?state=live\|ended&limit=50`) -> `{ calls, next }` |
+| `GET /v2/voice/calls/:id` | Tenant or Agent | Get call details |
+| `PATCH /v2/voice/calls/:id` | Tenant or Agent | Update `speakers` or `metadata` |
+| `POST /v2/voice/calls/:id/transcript` | Tenant or Agent | Record a transcript utterance (`202`) |
+| `POST /v2/voice/calls/:id/end` | Tenant or Agent | End a call (`{ reason? }`) |
+| `DELETE /v2/voice/calls/:id` | Tenant or Agent | End a call |
+| `POST /v2/voice/providers/elevenlabs/post-call` | ElevenLabs HMAC | ElevenLabs post-call callback |
+| `POST /v2/voice/providers/elevenlabs/tools/:tool` | Tool secret | ElevenLabs tool bridge (`ask_agent` or `stay_silent`) |
+| `POST /v2/voice/sessions` | Tenant or Agent | Create an agent realtime voice session (`{ agentIdOrKey, provider?, voice?, instructions? }`) |
+| `GET /v2/voice/sessions/:id` | Tenant or Agent | Get voice session info |
+| `POST /v2/voice/sessions/:id/tool` | Tenant or Agent | Execute an agent tool from a voice session (`{ name, args?, callId? }`) |
+| `GET /v2/voice/sessions/:id/ws` | Tenant or Agent (or `?token=`) | WebSocket bridge for voice session tool execution |
 
-| Parameter | |
-| --- | --- |
-| `limit` | A page of at most this many (1 to 200), by id. While more match, the `X-Next-Cursor` response header holds the next page's cursor |
-| `cursor` | The previous page's `X-Next-Cursor` |
-| `workspaceId` | Only agents in this [workspace](/camelrun/workspaces), or `unassigned` for agents in none |
-| `status` | `running` (loaded now, idle or not), `failed` (a run failed in the last 24 hours) or `expiring` (has an `expiresAt`) |
-| `subAgents` | `only` (agents a `delegate` or `spawn_agent` call made) or `exclude` |
-| `q` | Part of the name, key or id, ignoring case (at most 200 characters) |
+## Channels, media, and webhooks
 
-Each agent has `id`, `key` (`null` for one made without), `name`, `type`,
-`model`, `configHash`, `connected` (whether a process serving its tools is
-connected), `running`, `expiresAt`, `parentAgentId` for a sub-agent,
-`workspaceId`, `lastActiveAt` (when its latest run ended, ms since the epoch)
-and `lastError`: `{at, class}` of its latest failed run, where `class` says how
-it failed (such as `spend_limit`, `aborted`, `resume_limit` or `model_error`),
-never the error's text.
-
-## Endpoints
-
-<AccordionGroup>
-  <Accordion title="Agents">
-    | Endpoint | |
-    | --- | --- |
-    | `POST /v1/agents` | Create or upsert an agent (with `Idempotency-Key`) |
-    | `GET /v1/agents` | List your agents, with paging and filters. See [List agents](#list-agents) |
-    | `GET /v1/agents/{id}` | One agent: configuration, definition, `spendLimit`, `toolSources` (`?schemas=true` adds tool schemas, `?refresh=true` lists MCP servers now) |
-    | `GET /v1/agents/{keyOrId}/credentials` | An existing agent's `{id, token, expiresAt}`, its configuration untouched |
-    | `POST /v1/agents/{id}/credentials/rotate` | A new token for the agent; the old one stops at once |
-    | `DELETE /v1/agents/{id}` | Stop an agent and delete its history and files, and the sub-agents made for it |
-    | `POST /v1/agents/{id}/fork` | A new agent with its configuration, a copy of its history and of its workspace: `{key?, name?, atMessage?, ttlSeconds?, subject?, context?, systemPromptAppend?, modelHeaders?}`. See [Forking](/camelrun/concepts#forking) |
-    | `PATCH /v1/agents/{id}/configuration` | Change `model`, `systemPrompt`, `systemPromptAppend`, `thinkingLevel`, `maxOutputTokens`, `temperature`, `keyScope`, `spendLimit`, `runLimits`, `modelHeaders`, `builtins`, `delegate` or `mcpServers` between turns |
-    | `POST /v1/agents/{id}/prompt` | Send a message |
-    | `GET /v1/agents/{id}/requests/{requestId}` | A request's state and outcome; `?wait=<seconds>` (at most 25) waits for it to settle |
-    | `POST /v1/agents/{id}/abort` | Stop the running turn, the runs queued behind it (unless `queued: "keep"`) and its background sub-agents (unless `children: "keep"`) |
-    | `GET /v1/agents/{id}/state` | Every request's state, and the stream's cursor |
-    | `GET /v1/agents/{id}/history` | Messages, in pages of whole turns (`?limit=`, `?before=`) |
-    | `GET /v1/agents/{id}/events` | The event stream (SSE, or `?poll=1&wait=25`). See [Events](/camelrun/events) |
-    | `POST /v1/agents/{id}/browser-tokens` | A token for a browser to read this agent |
-  </Accordion>
-  <Accordion title="Stateless runs">
-    | Endpoint | |
-    | --- | --- |
-    | `POST /v1/runs` | Run once with a configuration and an input, nothing kept after its retention. See [Stateless runs](/camelrun/stateless-runs) |
-    | `GET /v1/runs/{id}` | The run, running or as it ended (`?wait=<seconds>`, at most 25) |
-    | `GET /v1/runs/{id}/events` | Its event stream |
-    | `GET /v1/runs/{id}/messages` | Its input, the model's turns and tool results |
-    | `POST /v1/runs/{id}/abort` | Stop it: it ends `failed`, code `aborted` |
-    | `DELETE /v1/runs/{id}` | Delete it before its retention ends |
-  </Accordion>
-  <Accordion title="Human input">
-    | Endpoint | |
-    | --- | --- |
-    | `GET /v1/agents/{id}/inputs` | An agent's inputs (`?state=pending`) |
-    | `POST /v1/agents/{id}/inputs/{inputId}` | Answer one: `{action, content?, from?}` |
-    | `POST /v1/agents/{id}/inputs` | Answer several at once |
-    | `GET /v1/inputs` | Inputs across all your agents |
-  </Accordion>
-  <Accordion title="Files and volumes">
-    | Endpoint | |
-    | --- | --- |
-    | `PUT /v1/agents/{id}/uploads/{requestId}/{name}` | Upload a file to attach to a prompt |
-    | `POST /v1/agents/{id}/links` | Sign a download or upload link by the path the agent sees |
-    | `GET`, `PUT /v1/agents/{id}/mounts` | An agent's mounts |
-    | `GET`, `POST /v1/volumes`; `GET`, `DELETE /v1/volumes/{id}` | Volumes |
-    | `GET /v1/volumes/{id}/files`; `GET`, `PUT`, `DELETE /v1/volumes/{id}/files/{path}` | A volume's files |
-    | `GET /v1/volumes/{id}/changes` | The change feed |
-    | `GET`, `POST /v1/volumes/{id}/snapshots`; `PATCH`, `DELETE .../snapshots/{snapshotId}` | Snapshots, pinned and labeled |
-    | `POST /v1/volumes/{id}/restore`, `GET /v1/volumes/{id}/archive`, `POST /v1/volumes/{id}/fork` | Restore a snapshot, download a tar.gz, fork |
-    | `POST /v1/volumes/{id}/links` | Sign a link by a volume's path |
-  </Accordion>
-  <Accordion title="Schedules">
-    | Endpoint | |
-    | --- | --- |
-    | `GET`, `POST /v1/agents/{id}/schedules` | List, or add a wake-up: `{text \| code, history?, inSeconds \| at, everySeconds?, calendar?, email?}`. See [Schedules](/camelrun/schedules) |
-    | `DELETE /v1/agents/{id}/schedules/{scheduleId}` | Remove one |
-    | `GET /v1/agents/{id}/schedule-deliveries` | Scheduled report emails and their delivery state |
-  </Accordion>
-  <Accordion title="Definitions and channels">
-    | Endpoint | |
-    | --- | --- |
-    | `GET`, `POST /v1/definitions` | List, or create (upsert with `Idempotency-Key`) |
-    | `GET`, `PATCH`, `DELETE /v1/definitions/{id}` | One definition. `PATCH` with `apply: "all"` reconfigures its agents |
-    | `GET /v1/definitions/{id}/agents` | Agents made from it, with their revisions |
-    | `GET`, `POST /v1/channels`; `GET`, `PATCH`, `DELETE /v1/channels/{id}` | Channels |
-  </Accordion>
-  <Accordion title="Workspaces">
-    | Endpoint | |
-    | --- | --- |
-    | `GET`, `POST /v1/workspaces` | List workspaces (archived ones too), or create one: `{name}` |
-    | `GET`, `PATCH /v1/workspaces/{id}` | One workspace; rename, archive or restore it (`name`, `archived`) |
-    | `GET /v1/workspaces/{id}/members` | Its agents and definitions |
-    | `GET /v1/workspace-memberships` | Every current assignment |
-    | `PUT /v1/workspace-memberships/{kind}/{id}` | Assign an `agent` or `definition`: `{workspaceId}`, or `null` to unassign. See [Workspaces](/camelrun/workspaces) |
-  </Accordion>
-  <Accordion title="Computers">
-    | Endpoint | |
-    | --- | --- |
-    | `GET`, `POST /v1/computers` | Provider connections (credentials never returned), or connect an agent: `{agent, provider, credentials, leaseSeconds, dailySeconds}` |
-    | `DELETE /v1/computers/{id}` | Stop its session and disconnect it |
-    | `GET /v1/computers/usage` | Session time by provider and workspace |
-    | `GET /v1/agents/{id}/computer` | An agent's connection and session status |
-    | `POST /v1/agents/{id}/computer/stop` | Stop its session |
-    | `POST /v1/agents/{id}/computer/confirm-cleanup` | `{providerCleanupConfirmed: true}`, after you removed an uncertain machine at the provider. See [Computers](/camelrun/computers) |
-  </Accordion>
-  <Accordion title="Images, audio and voice">
-    | Endpoint | |
-    | --- | --- |
-    | `POST /v1/images` | Make or edit images. See [Images](/camelrun/images) |
-    | `POST /v1/transcriptions` | Speech to text on its own |
-    | `POST /v1/speech` | Text to speech, streamed back. See [Voice and audio](/camelrun/voice) |
-    | `GET /v1/voices/search`, `GET /v1/voices/{provider}/{id}` | Find voices; check a saved voice id |
-    | `GET`, `POST /v1/voice/sessions`; `GET`, `PATCH`, `DELETE /v1/voice/sessions/{id}` | Discord voice calls for your bot. See [Voice calls](/camelrun/voice-calls) |
-    | `DELETE /v1/voice/sessions/{id}/speak` | Stop what the bot is saying |
-  </Accordion>
-  <Accordion title="End-user credits">
-    | Endpoint | |
-    | --- | --- |
-    | `GET`, `PUT`, `PATCH /v1/end-user-settings` | Turn end-user credits on and set allowances, markup and limits |
-    | `GET /v1/end-users`; `GET`, `PATCH /v1/end-users/{id}` | Your users' balances and limits |
-    | `GET /v1/end-users/{id}/ledger`, `GET /v1/end-users/{id}/days` | A person's ledger and per-day totals |
-    | `POST /v1/end-users/{id}/entries` | Grant, refund or adjust credit. See [End-user credits](/camelrun/end-user-credits) |
-  </Accordion>
-  <Accordion title="Models, providers and keys">
-    | Endpoint | |
-    | --- | --- |
-    | `GET /v1/models` | The model catalog (`?available=true`, `?keyScope=`) |
-    | `GET /v1/providers` | Providers, with your keys' status and your own providers |
-    | `PUT`, `DELETE /v1/providers/{provider}/key` | Your account's key for a provider |
-    | `PUT`, `DELETE /v1/providers/{name}` | A [custom provider](/camelrun/custom-models) |
-    | `GET`, `DELETE /v1/key-scopes/{scope}` | A [key scope](/camelrun/models-and-keys#key-scopes) |
-    | `PUT`, `DELETE /v1/key-scopes/{scope}/providers/{provider}` | A key scope's key for a provider |
-    | `GET /v1/key-scopes/{scope}/model-providers`; `PUT`, `DELETE .../model-providers/{name}` | A key scope's own providers |
-  </Accordion>
-  <Accordion title="Account">
-    | Endpoint | |
-    | --- | --- |
-    | `GET /v1/me` | Your tenant id and default model |
-    | `GET`, `POST /v1/tokens`; `DELETE /v1/tokens/{id}` | API keys |
-    | `GET /v1/oauth/grants`; `DELETE /v1/oauth/grants/{id}` | Apps connected over OAuth |
-    | `GET`, `POST /v1/webhooks`; `GET`, `PATCH`, `DELETE /v1/webhooks/{webhookId}` | [Webhook](/camelrun/webhooks) endpoints |
-    | `POST /v1/webhooks/{webhookId}/secret` | Rotate an endpoint's secret |
-    | `GET`, `PUT`, `DELETE /v1/telemetry`; `POST /v1/telemetry/test` | [Trace export](/camelrun/observability) |
-    | `GET /v1/usage` | Model and tool usage and cost per day (`?days=` 1 to 365, default 30; `?workspaceId=` a workspace's, or `unassigned`) |
-    | `GET /v1/billing`, `GET /v1/billing/ledger` | Prepaid credit and its ledger |
-    | `GET /v1/account/export` | The [account export](/camelrun/export) |
-  </Accordion>
-</AccordionGroup>
-
-## Conventions
-
-- Errors are `{"error": "<message>", "code": "<CODE>"}`. Switch on `code`, not
-  the message. See [Errors](/camelrun/errors).
-- Every POST that changes something takes an `Idempotency-Key` header. A retry
-  with the same key, path and body gets the first answer again, for 24 hours.
-- Every 429 and 503 has `Retry-After`.
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v2/channels` | Tenant | Create a `slack`, `email`, or `http` channel (`201`) |
+| `GET /v2/channels` | Tenant | List channels (`{ channels }`) |
+| `DELETE /v2/channels/:id` | Tenant | Delete channel (`{ deleted: true }`) |
+| `POST /v2/channels/:id/inbound` | Tenant or Channel HMAC | Deliver inbound message to thread-keyed agent |
+| `POST /v2/transcriptions` | Tenant | Speech-to-text (multipart `file` or JSON `audioBase64`) |
+| `POST /v2/speech` | Tenant | Text-to-speech (`{ input, voice?, model?, format? }`) -> audio bytes + `X-Media-Id` |
+| `GET /v2/voices/search` | Tenant | Search voices (`?provider=elevenlabs\|openai\|grok\|gemini&q=&category=&limit=10`) |
+| `POST /v2/images` | Tenant | Generate image (`{ prompt, model?, size? }`) -> `{ id, url, contentType, sizeBytes, costUsd }` |
+| `POST /v2/images/render` | Tenant | Render SVG to PNG (`{ svg, files?, format?: "png" }`) -> `{ contentType, width, height, data }` |
+| `GET /v2/images/:id` | Optional Tenant | Fetch stored image bytes |
+| `POST /v2/moderations/images` | Tenant | Moderate raw `image/jpeg` or `image/png` (up to 5 MiB) |
+| `POST /v2/webhooks` | Tenant | Register webhook endpoint (`{ url, events?, secret? }`) -> `201` |
+| `GET /v2/webhooks` | Tenant | List webhooks (`{ webhooks }`) |
+| `DELETE /v2/webhooks/:id` | Tenant | Delete webhook (`{ deleted: true }`) |

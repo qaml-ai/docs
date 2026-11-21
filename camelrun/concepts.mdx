@@ -1,289 +1,113 @@
 ---
-title: 'camelRun concepts: durable agents, runs and tools'
+title: 'camelRun v2 concepts: durable agents, runs, CamelFS, and tools'
 sidebarTitle: 'Concepts'
-description: 'How camelRun works: durable keyed agents, runs and events, forking, where tools run, and people in the loop.'
+description: 'How camelRun v2 works: durable keyed agents, CamelFS repos and session VMs, runs, queue and steer modes, compaction, dreaming, forking, and tools.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/concepts.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/concepts.md)
 
-## Agents are durable and keyed
+camelRun v2 is built around two primitives: **durable keyed agents** (`AgentDO`) and **Git-backed repositories with session VMs** (CamelFS). Every piece of agent state (configuration, conversation history, compactions, runs, pending inputs, schedules, workflow step caches, and voice sessions) persists in camelRun rather than your application process.
 
-An agent is a conversation that lasts. Its history, files, configuration
-(model, instructions, tools) and pending work live in camelRun, not in your
-process. Most agents are asleep at any moment and cost only storage. A message wakes
-one wherever camelRun has room, and it picks up where it left off. For a short
-tour, see [durable AI agents](https://camelai.com/run/durable-agents) and [AI
-agent memory](https://camelai.com/run/agent-memory) on camelRun.
+## Durable keyed agents
 
-You name an agent with a **key**, your own id for it, such as `support-triage`,
-`user-123` or `thread-9f2c`. Keys are 1 to 80 letters, digits, `_` and `-`.
+You address an agent by its **key** (your own identifier such as `user-123` or `thread-9f2c`) or its generated **id** (`agt_...`).
 
 ```ts
-const agent = await agents.upsert("user-123", { model, instructions, tools });
+const agent = await client.agents.upsert("user-123", {
+  model: "azure/gpt-6.2-sol",
+  instructions: "You help users troubleshoot deployments.",
+  builtins: ["files", "bash", "web_search", "human"],
+  repoId: repo.repoId,
+  branch: "refs/heads/main",
+  spendLimitUsd: 10,
+  idleTtlSeconds: 86400,
+});
 ```
 
-- The same key is the same agent, from any process, until you delete it with
-  `agent.delete()` (`DELETE /v1/agents/{id}`). Only your API key can delete an
-  agent. Its own token gets a 401, because deleting purges the agent's history
-  and workspace.
-- `upsert` makes the agent if there is none, and otherwise brings it to the
-  configuration you pass. A changed model, instructions or tool list applies
-  between turns, and the history carries over.
-- Who the agent acts for (`subject`, `context`), its definition and its mounts
-  are fixed when it is made. Changing them is a 409 that names the field. Delete
-  the agent and upsert again to start over. An upsert may change the mounts
-  with `remount: true`.
-- A deleted key makes a fresh agent the next time, with a new id and token.
-- Make an agent once per user, conversation or job, and reuse it. Creating
-  agents is cheap and limited only against abuse (600 a minute; an upsert that
-  changes nothing doesn't count). The limit to design around is **busy
-  agents**: how many may run at once, 20 on free credit and more with each
-  [usage tier](/camelrun/limits#usage-tiers). Runs are limited to 240 a minute
-  on free credit, 600 once you buy credit. See [Limits](/camelrun/limits).
-- Over REST, the key is the `Idempotency-Key` header of `POST /v1/agents`.
+- `PUT /v2/agents/:key` creates the agent on first call (`201`) and updates its configuration on subsequent calls (`200`), preserving conversation history.
+- You can pass `prompt` directly in `PUT /v2/agents/:key` to create or update the agent and kick off its first run in a single HTTP round-trip.
+- Each agent receives a scoped `agentToken` (`agt_tok_<tenantId>.<agentId>.<secret>`). That token can run, stream, read history, and answer non-signed inputs on that single agent, and returns `403` on deletion or config changes.
+- `idleTtlSeconds` controls automatic expiration after inactivity.
+- Deleting an agent (`DELETE /v2/agents/:idOrKey`) cancels in-flight work, destroys its Durable Object state, and frees the key.
 
-Every agent also has an **id** (`client_...`), which is safe to log and store,
-and a **token**, which lets its holder run that agent and nothing else (not
-delete it, nor change who it acts for, its tools' sources or its limits). You
-rarely need the token, because upserting by key gives you the agent again. If a
-token leaks, `POST /v1/agents/{id}/credentials/rotate` gives the agent a new
-one. The old one stops working at once, and connections made with it close.
+## CamelFS repositories and session VMs
 
-Agents made without a key are scratch agents that expire after a day unless you
-set `ttlSeconds`. `idleTtlSeconds` instead makes an agent live that long from
-its latest run, so an agent in use is kept and one left alone expires (say, a
-chat that should go once nobody has written in a week).
+Mutable v1 volumes and multi-path mounts are replaced in v2 by **CamelFS**, a content-addressed Git-like repository service (`/v2/repos`):
 
-Agents can be grouped into [workspaces](/camelrun/workspaces), each with its
-own spend and usage.
+- An agent binds to at most one repository (`repoId`) and branch (`branch`, default `refs/heads/main`). If you omit `repoId` and enable file or bash tools, camelRun provisions a repository automatically (or you can call `PUT /v2/agents/:idOrKey/repo`).
+- Inside the agent's session VM (`builtins: ["bash"]`), the bound repository is mounted at `/workspace` with a persistent bash shell. Every command runs atomically and commits changed files back to the branch.
+- File tools (`builtins: ["files"]`) and the `/v2/repos/:repoId/*` API read and write commits directly. When a VM is active for the same agent, CamelFS applies API/tool file writes directly into the live `/workspace` and commits the new tree without conflicts.
 
-## Runs
+See [Files and CamelFS](/camelrun/files).
 
-A message to an agent starts a **run**: the model loop, with every tool call it
-makes, until the model answers or something stops it. An agent has one run at a
-time. A message sent during a run waits for it (`whileRunning: "queue"`, the
-default) or joins it (`whileRunning: "steer"`, read by the running turn after
-its current step). A steer is answered at once: `agent.steer()` returns a
-receipt, `accepted`, `taken` or `queued`.
+## Runs, queueing, and steering
 
-```ts
-const run = await agent.run("Summarize ticket 123", { user: "alice" });
-```
+Sending a prompt to `POST /v2/agents/:idOrKey/runs` creates a **run** (`RunRecord`) with status `queued`, `running`, `input_required`, `completed`, `failed`, or `cancelled`.
 
-| Field | |
+An agent executes one active run at a time. You control what happens when a new prompt arrives while a run is active:
+
+| Setting | Behavior |
 | --- | --- |
-| `id` | The run's id. Pass `idempotencyKey` to choose it; sending the same key again returns the same run |
-| `status` | `completed`, `input_required` (it waits on a person, see `inputs`), or `failed` |
-| `text` | The final reply |
-| `output` | With `output: schema`, the answer in that shape. See [Structured output](/camelrun/structured-output) |
-| `inputs` | What it waits on, each with `answer()` |
-| `error` | `{code, message, uncertain?}` when it failed |
-| `toolErrors` (Python `tool_errors`) | Tool calls that didn't complete (timed out, connection lost, nobody serving the tools). The model was told and carried on |
-| `toolCalls` (Python `tool_calls`) | Every tool call the run made (the first 100), calls from `js_exec`'s code included: `{tool, toolCallId, innerCallId?, ok, code?, agentId?}`. A `delegate` call names its sub-agent (`agentId`). Arguments and results are in history |
-| `files` | Files the run wrote |
-| `usage` | What its model calls used. `subagentCostUsd` is what its sub-agents spent, and `imageCostUsd` what its `generate_image` calls cost |
+| `whileRunning: "queue"` (default) | Enqueues the prompt to execute after the active run finishes. |
+| `whileRunning: "steer"` | Injects the prompt mid-turn into the active run after its current step (emitting `steer_applied`). The steer run sets `batchedInto` to the active run ID. |
 
-`run()` has no timeout: runs can take minutes, and a run waiting on a person
-can wait for days. Pass an `AbortSignal` (Python: `timeout=`) to stop waiting;
-the run itself goes on. `agent.abort()` stops it: the running turn ends, and
-the runs queued behind it are cancelled (code `cancelled`).
-`abort({ queued: "keep" })` stops the running turn only. A failed run throws a
-`RunError` carrying the run, unless you pass `throwOnError: false`.
+Key rules for steering and queueing:
 
-### Runs without an agent
+- **Spend limits require queueing**: A run that specifies `spendLimitUsd` must use `whileRunning: "queue"`. Passing `spendLimitUsd` with `whileRunning: "steer"` returns `400 invalid_spend_limit`. Steering an active run keeps the active run's existing spend limit.
+- **Attachments require queueing**: Runs with `files` attachments must use `whileRunning: "queue"` and a configured repository.
+- **Actor isolation**: If you pass `actor` (requires a tenant API key), a steer from a different `actor` than the active run queues as its own run instead of steering.
+- **Batch queue mode**: Configuring `queue: { mode: "batch", windowMs: 1500 }` merges consecutive queued prompts arriving within `windowMs` into a single turn (follower runs record `batchedInto`). Runs with a per-run `spendLimitUsd` or an `actor` always execute individually, even in batch mode.
 
-Every run of an agent sees its history; long conversations are compacted
-automatically. When there is no agent to keep at all (classify, extract, vote,
-judge), `agents.run({ instructions, input, output })` (REST: `POST /v1/runs`) takes a
-configuration and an input and returns the result, with no agent made. See
-[Stateless runs](/camelrun/stateless-runs).
+### Waiting, polling, and aborting
 
-### Long conversations
+- `wait: true` (default) waits for the run to settle before returning. Pass `wait: false` (or call `agent.submit()`) to return the `queued` run immediately and follow it over SSE (`GET /v2/agents/:idOrKey/events`) or poll `GET /v2/agents/:idOrKey/runs/:runId`.
+- Pass `idempotencyKey` to make retries safe. Look up a run by key at `GET /v2/agents/:idOrKey/runs/:key?by=idempotency-key` (`agent.getRunByKey(key)`).
+- `POST /v2/agents/:idOrKey/abort` (`agent.abort()`) aborts the active run and cancels queued runs. Pass `{ keepQueued: true }` to abort only the active run and let queued runs proceed.
 
-An agent's history can outgrow its model's context window, so camelRun
-**compacts** it: older messages are summarized, and the model sees the summary
-followed by the recent messages. History keeps every message; only what the
-model is sent changes.
+## Compaction, context reset, and dreaming
 
-Compaction runs in the background. Once the context comes within a margin of
-its limit, the summary is made after the run ends, or between model requests,
-while the agent goes on. Only a run whose context wouldn't fit waits for a
-summary. Summaries are billed like model responses (`kind: "compaction"` in
-usage) and count against spend limits.
+### Automatic and manual compaction
+
+As conversation history grows toward the model's context window, camelRun compacts older messages into a summary while preserving the full raw message log in `GET /v2/agents/:idOrKey/history`.
+
+- Trigger compaction manually with `POST /v2/agents/:idOrKey/compact` (`agent.compact({ summary?, keepLast? })`).
+- Reset the model's active context with `POST /v2/agents/:idOrKey/reset-context` (`agent.resetContext({ summary?, keepLast? })`). With `keepLast: 0` and no `summary`, messages and compactions are cleared; otherwise a new compaction boundary is recorded at the cutoff.
+
+### Dreaming (memory consolidation)
+
+When `dreaming: { enabled: true, idleSeconds: 3600 }` is configured on an agent, camelRun runs a background memory-consolidation pass after the agent has been idle for `idleSeconds`, summarizing recent work into `/workspace/MEMORY.md` in the agent's repository and emitting `dream_completed`. You can also trigger it on demand with `POST /v2/agents/:idOrKey/dream` (`agent.dream()`).
 
 ## Forking
 
-A **fork** is a new agent made from an existing one: the same configuration
-(model, instructions, definition, tools, built-ins, who it acts for, key scope,
-spend and run limits), a copy of its history, and a copy of its workspace
-files. From then on each is its own: a turn, a summary or a file written in one
-never shows in the other. Fork to try another direction without losing the
-first, to branch a conversation where a user edits an earlier message, or to
-start many agents from one prepared one.
+`POST /v2/agents/:idOrKey/fork` (`agent.fork({ key?, atSeq? })`) creates a new independent agent from an existing one:
 
-```ts
-const branch = await agent.fork({ key: "thread-9f2c-b" });
-const earlier = await agent.fork({ atMessage: 4 }); // history through message 4
-```
-
-```python
-branch = await agent.fork(key="thread-9f2c-b")
-earlier = await agent.fork(at_message=4)
-```
-
-- **Where it ends.** By default the copy ends with the agent's last finished
-  turn, never inside one that is running or waiting on a person, so forking a
-  busy agent is safe. `atMessage` ends it earlier: a history index keeps that
-  message and the tool results that answer it, and a run's request id keeps
-  that run's whole turn. A message in a turn that hasn't ended is a 409
-  `FORK_POINT_RUNNING`.
-- **Compaction.** The copy keeps the source's summaries, so the fork's
-  model sees what the source's would at that point. History keeps every
-  message.
-- **Files.** The fork's `/workspace` is a fork of the source's volume as it is
-  when you fork, not as it was at `atMessage`. Other volumes the source mounts
-  stay shared. Files its history refers to stay available to the fork, whatever
-  becomes of the source.
-- **Not copied:** schedules, channel bindings, pending inputs, runs and their
-  events, and what the source has spent.
-- **Its own:** `subject`, `context`, `systemPromptAppend` and `modelHeaders` can be given for
-  the fork instead of the source's, so a fork for another conversation names
-  that conversation.
-- **Keys.** A fork made with a `key` lives until deleted, and forking again with
-  the same key returns the same fork. Without one it's a scratch agent that
-  lives a day, unless you set `ttlSeconds`.
-- `forkedFrom: {agentId, atMessage}` on the fork (`GET /v1/agents/{id}`, the
-  console) says where it came from.
-
-A fork is an agent like any other: it counts toward your agents and storage.
-It also counts against the agent-create rate limit (`atMessage: 0` included);
-to run one message without any history, use a
-[stateless run](/camelrun/stateless-runs) instead. The copy itself costs only storage, and shares stored content with the
-source. Over REST it's `POST /v1/agents/{id}/fork` with `{key?, name?,
-atMessage?, ttlSeconds?, subject?, context?, systemPromptAppend?, modelHeaders?}`;
-in the console, **Fork** on the agent's page, or **Fork from here** under a
-reply. Browser tokens can't fork.
-
-## The result is the truth; events are for display
-
-An agent's **events** stream every step: text as the model writes it, tool
-calls and their progress, and inputs asked and answered. Use them to show the
-agent working, not to decide what happened.
-
-- The run's result (`run()`, the `run.completed` webhook, or
-  `GET /v1/agents/{id}/requests/{requestId}`) is recorded durably and always
-  arrives, even if your process restarts or the connection drops.
-- The stream replays from memory on reconnect, as far back as it can. Where it
-  can't (camelRun restarted, a long disconnection), the SDK gets a snapshot of the
-  running turn instead.
-
-Reply to your user from the run, and render the stream as progress. See
-[Events](/camelrun/events).
+- Copies the source agent's configuration, messages up to `atSeq` (or the latest sequence), and applicable compaction summary.
+- Forks the source agent's CamelFS repository lineage so the forked agent gets its own independent repo and commit history sharing underlying content-addressed objects.
+- Returns `{ id, key, agentToken, repoId, lineage, branch, commit, forkedFrom: { agentId, atSeq } }`.
 
 ## Where tools run
 
-Pick by where your code runs:
-
-| Your situation | Use | How |
+| Mechanism | How you configure it | Best for |
 | --- | --- | --- |
-| A long-lived server or worker, and the tools touch its state | **Attached tools** | `tools` on `upsert`. The SDK holds a connection and camelRun calls your functions over it. One process serves an agent's tools at a time. Closing it on SIGTERM finishes its calls, so deploys lose none |
-| Serverless functions, several instances, or one backend serving many users' agents | **Served tools** | `serveTools(tools)` on an HTTPS endpoint of yours, named in a definition with `auth: { type: "runtime" }` (or in the agent's own `mcpServers`). camelRun calls it with a signed token saying who each call is for. Safe through your deploys and restarts |
-| A third-party API | **OpenAPI** or **MCP** sources in a definition | camelRun calls the API itself, with credentials it stores sealed |
-| Web search, fetching pages, scheduling, asking the user | **Built-ins** | `builtins: ["web_search", "web_fetch", "schedule", "ask_user"]` |
-| Other agents doing tasks for this one | The **`delegate`** built-in | `delegate: { agents: ["researcher"] }`. See [Multi-agent](/camelrun/multi-agent) |
-| Many agents, coordinated by a plan | The **`workflow`** built-in: the model writes a script that calls agents | `workflow: { agents: ["researcher"] }`, and `run_workflow`. See [Workflows](/camelrun/workflows) |
+| **Local WebSocket tools** | Pass `defineTool({ name, description, parameters, execute })` in `tools` | Long-lived servers or local scripts where tools run in your process over `/v2/agents/:idOrKey/ws` |
+| **HTTP webhook tools** | Pass `{ name, description, parameters, url, headers?, requiresApproval? }` in `tools` | Stateless HTTP endpoints, serverless functions, and multi-worker backends |
+| **Remote MCP servers** | Pass `mcpServers: [{ name, url, headers?, auth?, audience?, allowTools? }]` | Third-party MCP servers or your own signed tool servers using runtime JWTs (`auth: { type: "runtime" }`) |
+| **Built-in suites** | Pass `builtins: ["files", "images", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human"]` | Ready-made workspace files, SVG rendering, Firecracker bash VMs, QuickJS codemode, sub-agents, replay workflows, web access, and human input |
 
-The same `tool({...})` definitions work attached and served, so you can start
-attached and move to served without changing a tool (see [Several processes,
-workers and deploys](/camelrun/tools#several-processes-workers-and-deploys)). Every agent also has file
-tools over its [files](/camelrun/files), and `js_exec`, a sandbox where the
-model writes JavaScript that calls its tools. See [Tools](/camelrun/tools).
-
-## Processes and connections
-
-A process that serves an agent's tools **attaches** to it: it holds the agent's
-event stream and answers its tool calls. Only one process at a time can, so a
-tool call never lands in the wrong place. A second process that tries gets
-`APPLICATION_CONNECTED`, unless it passes `takeover: true`; the one it
-replaces hears `APPLICATION_REPLACED` and goes on without serving the tools.
-
-Any number of processes can **run** an agent without serving its tools: an
-agent upserted without local tools, or with `attach: false`, follows the stream
-read-only. That's how serverless functions and webhook handlers run agents whose
-tools are served elsewhere. Such a handle connects lazily: it holds the stream
-only while `agent.stream()` reads a run, so a server holding many agents holds
-no idle connections.
-
-A run of an agent with attached tools while no process serves them is refused
-with `APPLICATION_NOT_CONNECTED`, after a few seconds' grace. Pass
-`allowDisconnected: true` to run anyway; calls to those tools then fail and show
-in `toolErrors` as `not_connected`. Schedules, channels and resumed runs are never refused, so
-agents that must work with nobody attached should use served tools.
+See [Tools](/camelrun/tools) for full details and schemas.
 
 ## People in the loop
 
-A run can stop and wait for a person: the model asks a question (`ask_user`), a
-tool needs approval before it runs, or a tool asks for a form. The run ends with
-`status: "input_required"` and its `inputs`, the agent sleeps, and answering the
-last input resumes it.
+A run pauses with `status: "input_required"` whenever:
 
-```ts
-if (run.status === "input_required") run = await run.inputs[0].answer(true, { from: "alice" });
-```
+- The model calls `ask_human` (`builtins: ["human"]`).
+- The model calls a custom tool configured with `requiresApproval: true`.
+- A signed MCP server (`auth: { type: "runtime" }`) returns `resultType: "input_required"` requesting `agent-runtime/approval` or `elicitation/create` (`form` or `url` mode).
 
-See [Human input](/camelrun/human-input).
+Inspect pending inputs with `GET /v2/agents/:idOrKey/inputs` and resume the run with `POST /v2/agents/:idOrKey/inputs/:inputId` (`agent.answerInput(inputId, { approved, answer, wait, actor })`). See [Human input](/camelrun/human-input).
 
-## Idempotency
+## Definitions, schedules, and stateless runs
 
-Everything that changes something can be retried safely:
-
-- `upsert` by key, and `run` or `POST /v1/agents/{id}/prompt` by
-  `idempotencyKey` (the request id). The same key returns the same agent or run.
-- Every other POST takes an `Idempotency-Key` header. A retry with the same key,
-  path and body gets the first answer again for a day. The same key with a
-  different body is a 409. An answer with a secret shown once (an API token, a
-  signing secret, a browser token, a rotated agent token or a signed link) is
-  never stored: a retry of a key that succeeded is a 409, not the secret again.
-- Every tool call carries `context.idempotencyKey`, the same for every attempt
-  of that call: a retry after a lost connection, or the call run again after a
-  person answered. Key your side effects by it. (`context.callId` is new each
-  attempt.)
-
-A tool call whose answer was lost (the connection dropped, or its deadline
-passed) is never sent again. The model is told its outcome is unknown, so it
-can check before repeating anything.
-
-## Waking later
-
-An agent can be woken by a schedule (`agent.schedule({ text, inSeconds, at,
-everySeconds, calendar })`, or the `schedule` built-in so the agent sets its own), by a
-[channel](/camelrun/channels) (Slack, Telegram, GitHub, email, webhooks), or by your own code
-from a [webhook](/camelrun/webhooks). See [Schedules](/camelrun/schedules) for
-calendar schedules and report emails.
-
-A repeating schedule's wake-ups are turns of the agent, so each one reads the
-history before it, compacted as it grows. That lets a daily agent build on what
-it did before.
-
-A wake-up camelRun can't deliver (the agent is busy at its account's limit,
-say) is tried again 1, 5 and 15 minutes later, then given up. A refusal a retry
-can't change, like a spend limit (402), is given up at once. A repeating
-schedule then moves to its next occurrence and lists the failure (`failures`
-and `lastError`) until a delivery succeeds. A one-off schedule given up is
-removed.
-
-## Definitions
-
-A **definition** is a reusable configuration: model, instructions, tool sources
-(MCP servers, OpenAPI specs, built-ins), limits and mounts. Make agents from one
-with `definition: "def_..."` on `upsert`, and roll a change out to all of them
-with `apply: "all"`. See [Definitions](/camelrun/definitions).
-
-## Several agents
-
-Agents can work together. With the `delegate` built-in, an agent hands a task
-to a **sub-agent** (an agent of its own, made from a definition for the task,
-or an existing one) and gets its answer back as the call's result; several at
-once run in parallel. A sub-agent counts against its parent's limits. There are
-no handoffs: the conversation stays with the agent that has it. See
-[Multi-agent](/camelrun/multi-agent).
+- **Definitions** (`PUT /v2/definitions/:slug`): Reusable agent configurations referenced by `definition: "<slug>"` when upserting agents or creating channels. See [Definitions](/camelrun/definitions).
+- **Schedules** (`POST /v2/agents/:idOrKey/schedules`): Recurring wake-ups via `intervalSeconds` or `cronExpr`. See [Schedules and dreaming](/camelrun/schedules).
+- **Stateless runs and decisions**: One-shot calls at `POST /v2/runs` and classification at `POST /v2/decisions` without persisting an agent. See [Stateless runs and decisions](/camelrun/stateless-runs).

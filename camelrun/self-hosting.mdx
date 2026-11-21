@@ -1,198 +1,101 @@
 ---
-title: 'Self-host camelRun, the open-source AI agent runtime'
+title: 'Self-host camelRun v2 on Cloudflare Workers and camelfsd'
 sidebarTitle: 'Self-hosting'
-description: 'Self-host camelRun, the open-source AI agent runtime (AGPL-3.0), on your own server with Docker Compose and Postgres: one container, and nothing needs AWS.'
+description: 'Run camelRun v2 yourself: Cloudflare Workers with SQLite Durable Objects plus the Go camelfsd service for CamelFS repos and Firecracker session VMs.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/self-hosting.md) · [Docs index for coding agents](https://run.camelai.com/llms.txt)
+[View as Markdown](https://camelai.com/docs/camelrun/self-hosting.md)
 
-camelRun is open source, so you can self-host the AI agent runtime on any
-server with Docker: one container and Postgres, and nothing in it needs AWS.
-Self-hosting is free under the AGPL-3.0; you bring your own model provider keys.
-Your application talks to a self-hosted runtime the same way it talks to
-run.camelai.com: point the SDKs and the CLI at it with `CAMELAI_BASE_URL` (or
-`url`). For a short tour, see [self-hosted AI agents with
-camelRun](https://camelai.com/run/self-hosted). To have it run for you instead,
-see [managed AI agent hosting with camelRun](https://camelai.com/run).
+camelRun v2 consists of two runtime components and requires zero Postgres or D1 databases:
 
-## Licensing
+1. **`worker/`**: A Cloudflare Worker (`Hono` API) with three SQLite Durable Object classes (`TenantDO`, `AgentDO`, `VoiceCallDO`), an R2 bucket (`MEDIA_BUCKET`) for images and audio, and a Cloudflare Queue (`EVENTS_QUEUE`) for webhooks and channel replies.
+2. **`camelfsd/`**: A standalone Go service providing content-addressed Git-backed repositories and session VMs (`--backend=local` with SQLite + filesystem, or `--backend=aws` with 2 DynamoDB tables + S3; `--vm-driver=local` or `--vm-driver=firecracker`).
 
-The runtime is licensed under the GNU AGPL-3.0 ([LICENSE](https://github.com/qaml-ai/run/blob/main/LICENSE)). The SDKs, frontend packages,
-CLI and examples are MIT, so the code you write against camelRun can use them in
-any application. If the AGPL-3.0 doesn't work for your organization, commercial
-licenses for the runtime are available: contact us through
-[camelai.com](https://camelai.com).
+## Local development
 
-## What you need
-
-- Docker Engine with Compose v2, on `linux/amd64` or `linux/arm64`.
-- 1 vCPU and 2 GB of memory for the runtime, which is enough for tens of agents
-  awake at once. Agents asleep cost only storage.
-- Postgres 14 or later.
-- Outbound HTTPS to your model providers.
-
-The runtime doesn't need to be public. Your application can reach it on a
-private network, and browsers through your application (see
-[Networking](#networking)).
-
-The image is `ghcr.io/qaml-ai/run:<version>` (for example `0.11.3`,
-or `latest`), built for `linux/amd64` and `linux/arm64`. The container needs
-no extra privileges: no `--privileged`, no added capabilities, no Docker socket. It runs each sandbox process for model-written
-code as its own user under a seccomp filter. A seccomp or AppArmor profile
-stricter than Docker's default can stop that, and the runtime then refuses to
-start rather than run code unsandboxed.
-
-## Start it
-
-[`deploy/selfhost/`](https://github.com/qaml-ai/run/tree/main/deploy/selfhost)
-in the repository has a Compose file and an example environment:
-
-<Steps>
-  <Step title="Configure">
-    ```bash
-    git clone https://github.com/qaml-ai/run
-    cd run/deploy/selfhost
-    cp .env.example .env    # fill it in; generate secrets with: openssl rand -hex 32
-    # or fill every empty secret at once:
-    for v in AGENT_OPERATOR_TOKEN AGENT_SESSION_SECRET AGENT_SECRETS_KEY POSTGRES_PASSWORD; do
-      sed -i.bak "s/^$v=$/$v=$(openssl rand -hex 32)/" .env; done; rm .env.bak
-    ```
-
-    Set at least `AGENT_OPERATOR_TOKEN`, `AGENT_SESSION_SECRET`,
-    `AGENT_SECRETS_KEY` and `POSTGRES_PASSWORD`. The example defaults to a
-    private runtime at `http://runtime:8790` on the Compose network. See
-    [Configuration](/camelrun/configuration).
-  </Step>
-  <Step title="Start the runtime">
-    ```bash
-    docker compose up -d
-    curl -s localhost:8790/healthz
-    ```
-
-    The runtime listens on `127.0.0.1:8790` on the host. `AGENT_RUNTIME_PORT`
-    and `AGENT_RUNTIME_BIND` in `.env` change the port and the address
-    (`0.0.0.0` for every interface). The Compose project is
-    `COMPOSE_PROJECT_NAME` in `.env` (`agent-runtime`), and its volumes are
-    named after it. To run a second copy beside another stack of that name,
-    give it its own name there, the same one every time: a different name
-    starts with empty volumes.
-  </Step>
-  <Step title="Check your token">
-    The operator token from `.env` is your API key:
-
-    ```bash
-    curl -s localhost:8790/v1/me -H "Authorization: Bearer $AGENT_OPERATOR_TOKEN"
-    ```
-
-    Agents can be made before any model key is set (image `0.2.0` and later;
-    earlier images refuse to make one with `400 INVALID_REQUEST` until a key
-    is set). Their runs fail with `model_key_missing`, saying which key to
-    set, until one is: set `AGENT_TENANT_API_KEYS` (the error names it too),
-    or `PUT /v1/providers/{provider}/key` (add `"verify": false` to store a
-    key without checking it with the provider).
-  </Step>
-  <Step title="Point your application at it">
-    The SDKs, the CLI and `npm create @camelai/run-app` read the runtime's URL
-    from `CAMELAI_BASE_URL` and the key from `CAMELAI_API_KEY`. On a
-    self-hosted runtime the key is the operator token:
-
-    ```bash
-    export CAMELAI_BASE_URL=http://localhost:8790   # http://runtime:8790 from the Compose network
-    export CAMELAI_API_KEY="$AGENT_OPERATOR_TOKEN"
-    npx -y @camelai/camelrun whoami                 # the tenant, and the default model
-    ```
-
-    Everything in the [Quickstart](/camelrun/quickstart) then works against it
-    unchanged. In code, `new Agents({ url, apiKey })` (Python
-    `Agents(url=..., api_key=...)`) does the same.
-  </Step>
-</Steps>
-
-## Upgrade
-
-The Compose file runs a pinned release, `ghcr.io/qaml-ai/run:0.11.3`. Each
-release is a version in the [release
-notes](https://run.camelai.com/docs/operations/release-notes.md); read the notes
-of every version between yours and the new one, then set it in `.env` and
-restart:
+From the `v2/` directory of the runtime repository:
 
 ```bash
-echo 'AGENT_RUNTIME_IMAGE=ghcr.io/qaml-ai/run:<version>' >> .env
-docker compose up -d
+# Typecheck, run Go camelfsd tests, and run end-to-end Miniflare + camelfsd tests
+npm run typecheck
+npm run test:go
+npm run test:ts
 ```
 
-The new container applies database migrations as it starts, and an older image
-does not undo them, so back up first (below). On `docker compose stop`, the
-runtime lets running turns finish (up to 100 seconds by default) before it
-exits.
-
-run.camelai.com runs ahead of the latest release. Calendar schedules with
-emailed reports, workspaces, computers, the `x_search` builtin and paged
-`GET /v1/agents` are on the hosted runtime now and listed under **Unreleased**
-in the release notes: a self-hosted runtime gets them with the next release.
-Scheduled email also needs account mail through Amazon SES (see
-[Configuration](/camelrun/configuration#account-mail)).
-
-The SDKs (`@camelai/run`, `camelai-run`) are versioned apart from the runtime.
-A new SDK can call API your runtime does not have yet: upgrade the runtime when
-you upgrade the SDKs, or keep the SDK release from your runtime's date.
-
-## Backup
-
-Back up Postgres and the agents' data together (with `AGENT_STORAGE=s3`, the
-bucket instead of the volume):
+Start `camelfsd` locally with SQLite + local VM driver:
 
 ```bash
-docker compose exec -T postgres pg_dump -U agent_runtime agent_runtime | gzip > runtime-$(date +%F).sql.gz
-docker run --rm -v "${COMPOSE_PROJECT_NAME:-agent-runtime}_data:/data:ro" -v "$PWD:/out" alpine \
-  tar czf "/out/data-$(date +%F).tar.gz" -C /data .
+cd v2/camelfsd
+go run ./cmd/camelfsd \
+  --listen 127.0.0.1:8790 \
+  --data-dir ./data \
+  --backend local \
+  --vm-driver local \
+  --dev-token dev-camelfs-token
 ```
 
-Restore into a stopped stack: `gunzip -c runtime-….sql.gz | docker compose exec -T
-postgres psql -U agent_runtime agent_runtime` into an empty database, and the
-tarball back into the `data` volume. Keep `AGENT_SECRETS_KEY` and
-`AGENT_SESSION_SECRET` with the backup: stored keys cannot be read without the
-first.
+Start the Worker locally with Wrangler:
 
-## Storage
+```bash
+cd v2
+npm exec -- wrangler dev -c worker/wrangler.jsonc
+```
 
-By default, agents' data (transcripts, files and volumes) is on the `data`
-volume, and indexes are in Postgres. Back up both.
+Verify the health endpoint and bootstrap your first tenant:
 
-For S3 or a service that speaks it, set `AGENT_STORAGE=s3`, `AGENT_S3_BUCKET`,
-`AWS_REGION` and credentials, and for anything but AWS, `AGENT_S3_ENDPOINT` (and
-`AGENT_S3_FORCE_PATH_STYLE=true` if the service wants path-style requests). The
-service must support conditional writes (`If-None-Match: *`). AWS S3,
-Cloudflare R2, SeaweedFS and RustFS do. `docker compose --profile s3 up -d` runs
-SeaweedFS alongside, with the bucket made for you.
+```bash
+curl -s http://127.0.0.1:8787/v2/health
 
-## Networking
+curl -s -X POST http://127.0.0.1:8787/v2/tenants \
+  -H "X-Admin-Key: dev-admin-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "local-dev", "initialCreditsUsd": 100}'
+```
 
-**Private runtime.** Leave out the Compose file's `ports`, put your application
-on the same Docker network, and call `http://runtime:8790`. Browsers then read
-agents through your application, with
-[`createAgentHandler({ proxy: true })`](/camelrun/chat-app#read-through-your-route).
-Set:
+## Production deployment (Cloudflare Workers + Firecracker)
 
-- `AGENT_PUBLIC_URL=http://runtime:8790`, the address your application and tool
-  servers reach the runtime at.
-- `AGENT_BROWSER_URL=` (empty), so browser tokens name no URL.
+### 1. Build the Firecracker guest init and rootfs
 
-**Public runtime.** Route a hostname through a TLS-terminating proxy to port
-8790 and set `AGENT_PUBLIC_URL` to that URL. Keep single sign-on off the
-browser read routes (`/v1/agents/{id}/events`, `/state`, `/history`,
-`/inputs`), since the browser token is their credential.
+On a Linux Firecracker host (kernel with `CONFIG_FUSE_FS` and `CONFIG_OVERLAY_FS`), build `camelfs-guest-init` and install it onto a base Linux ext4 rootfs:
 
-**Reaching your own services.** The runtime refuses to call private and
-loopback addresses, so an agent can't reach your network. Allow the exact
-origins of your own services it must call (a tool server, a model server) with
-`AGENT_OUTBOUND_ALLOW_ORIGINS=http://app:3000,http://10.1.2.3:8000`. Each is
-reachable at that scheme, host and port only. `web_fetch` and `web_search` never
-use them, since the model chooses those URLs.
+```bash
+cd v2/camelfsd
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/camelfs-guest-init ./cmd/camelfs-guest-init
+scripts/install-guest-init.sh /path/to/base.ext4 /tmp/camelfs-guest-init /path/to/v2-rootfs.ext4
+```
 
-## More than one node
+When a Firecracker VM starts, `camelfsd` sends only the commit's tree metadata over virtio-vsock (`port 10000`). `camelfs-guest-init` mounts a read-only metadata-cached FUSE `lowerdir` (fetching blobs lazily over vsock `port 10001`) under a writable `overlayfs` at `/workspace`. On every `bash` command checkpoint, it walks only the `overlayfs` `upperdir` (`O(changed files)`).
 
-One node is the default and needs nothing more. Several nodes share Postgres
-and S3 storage (`AGENT_STORAGE=s3`), each with `AGENT_NODE_URL`, the address its
-peers reach it at. A load balancer in front sends each request to any node, and
-nodes forward to the one serving an agent.
+### 2. Run `camelfsd` with AWS storage and Firecracker jailer
+
+Create an S3 bucket and two DynamoDB tables (`camelfs-repos` and `camelfs-vms`, each with string partition/sort keys `PK` and `SK`). Run one direct Firecracker daemon per VM table under systemd (`KillMode=control-group`, `Restart=on-failure`) using a short socket path such as `/nvme/v2`:
+
+```bash
+camelfsd \
+  --listen 127.0.0.1:8790 \
+  --data-dir /nvme/v2 \
+  --backend aws \
+  --s3-bucket my-camelfs-objects \
+  --ddb-repos-table camelfs-v2-repos \
+  --ddb-vms-table camelfs-v2-vms \
+  --vm-driver firecracker \
+  --firecracker-bin /usr/local/bin/firecracker \
+  --firecracker-jailer /usr/local/bin/jailer \
+  --firecracker-kernel /nvme/v2/vmlinux \
+  --firecracker-rootfs /nvme/v2/v2-rootfs.ext4 \
+  --public-keys "k1:<base64url-ed25519-public-key>"
+```
+
+Route the Worker's `CAMELFS_URL` to the daemon over a private tunnel (such as Cloudflare Tunnel). When `camelfsd` uses the Firecracker jailer, reserve UID/GID `201000 + guestCID` on the host.
+
+### 3. Deploy the Cloudflare Worker
+
+Create the R2 bucket (`MEDIA_BUCKET`) and Cloudflare Queue (`EVENTS_QUEUE`) declared in your Wrangler config, supply secrets (`ADMIN_SECRET`, `VAULT_SECRET`, `CAMELFS_SIGNING_KEY`, `TOOL_IDENTITY_PRIVATE_JWK`, and any platform model provider keys), and deploy:
+
+```bash
+cd v2
+npm exec -- wrangler deploy --dry-run -c worker/wrangler.production.jsonc --outdir dist/production-worker
+npm exec -- wrangler deploy -c worker/wrangler.production.jsonc
+```
+
+See [Configuration](/camelrun/configuration) for every Worker binding, secret, and `camelfsd` flag.
