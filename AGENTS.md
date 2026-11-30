@@ -92,7 +92,7 @@ bot builder at bots.camelai.com. The product repository is
 - Names: the app calls itself "Camel"; the shared Discord app is "Camel's app" (its bot
   user is "camel"); the assistant is "camel-builder". camelRun's Discord channels
   were removed in November 2026; Discord bots live in camelBot.
-- Plans (since 2026-11-29): Free, camelBot Plus and camelBot Pro. Take each plan's
+- Plans (since 2026-11-30): Free, camelBot Plus and camelBot Pro. Take each plan's
   limits from `src/shared/tiers.ts` in the product repo. Free AI is one monthly pool
   shared by camel-builder and every bot (`src/shared/free-tier.ts`), and a paid plan's
   monthly credits replace it. People buy on the web (Stripe) or in Discord at the same
