@@ -1,6 +1,6 @@
 ---
 title: 'Permissions and limits'
-description: 'The Discord permissions a bot asks for, which messages it sees, what it cannot do, and the limits and daily AI allowances it runs within'
+description: 'The Discord permissions a bot asks for, which messages it sees, what it cannot do, its limits, and what each camelBot plan includes'
 ---
 
 ## Permissions
@@ -140,7 +140,7 @@ camel-builder for either.
 Each bot is in one voice channel per server. On Camel's app, one camel bot can
 be in voice in a server at a time. A bot leaves a call by itself when nobody
 else has been there for a minute, after 30 minutes without speech, after 4
-hours, or when its daily AI allowance runs out. The voice channel's chat says
+hours, or when your free AI and credits run out. The voice channel's chat says
 why.
 
 You can try a voice bot before you publish it. See [Voice
@@ -173,7 +173,6 @@ feature on the publish card when you publish the bot.
 - Move, mute, or disconnect members in voice.
 - Reach private networks. Its web requests go to public `https` addresses
   only.
-- Have a website or dashboard of its own.
 
 ## Limits
 
@@ -195,12 +194,12 @@ feature on the publish card when you publish the bot.
 | Roles the bot creates | Up to 50 undeleted roles per server |
 | Channel history | Up to 100 messages per request |
 | Saved data | 100 MB per bot |
-| Repeating schedules | 25 per bot, at most once a minute |
+| Repeating schedules | Per bot, by plan (see [Plans and AI](#plans-and-ai)). At most once a minute |
 | One-time reminders | 200 waiting at once, from 1 second to a year ahead |
 | Web requests | Public `https` addresses only, 10 seconds and 1 MB each |
 | Voice calls | One voice channel per server for each bot, up to 4 hours a call. On Camel's app, one camel bot in voice per server |
 | Messages to camel-builder | 8,000 characters each, and up to 20 in 10 minutes |
-| Discord apps | 5 per account. One app runs one bot |
+| Your own Discord apps | By plan (see [Plans and AI](#plans-and-ai)). One app runs one bot |
 
 Schedule times are in UTC. When you ask for a post at a set time, tell
 camel-builder your time zone.
@@ -209,16 +208,64 @@ A schedule or reminder that was due while camelBot was unavailable runs as
 soon as it's back. A repeating schedule runs once for all the times it missed.
 Schedules don't run while a bot is paused.
 
-## AI allowances
+## Plans and AI
 
-camelBot is free while in beta. AI draws on two daily allowances, and both
-reset at midnight UTC.
+camelBot has three plans: Free, camelBot Plus, and camelBot Pro. Prices are on
+[camelai.com/pricing](https://camelai.com/pricing#bot).
 
-- **Each bot's allowance** covers the AI a live bot uses in Discord, such as
-  chat replies, images, voice transcription, and voice calls. Once it's used
-  up, the bot's AI stops working until it resets, and it leaves any voice
-  call. Its commands and features that don't use AI keep working.
-- **Your camel-builder allowance** covers camel-builder's own work and AI in
-  your test channels. **AI today** in the test channel's header shows how much
-  is used. Once it's used up, camel-builder takes no new messages and AI in
-  tests stops working until it resets.
+| | Free | camelBot Plus | camelBot Pro |
+| --- | --- | --- | --- |
+| AI credits each month | 100, free | 1,000 | 2,200 |
+| Live bots | 1 | 3 | 10 |
+| Servers per bot | 10 | Unlimited | Unlimited |
+| Your own Discord apps | None | 1 | 5 |
+| Public install links | No | No | Yes |
+| "Made with camelAI" off | 100 credits per bot every 30 days | 3 bots included, then 100 credits per bot every 30 days | All bots |
+| Repeating schedules per bot | 3 | 25 | 100 |
+| Custom pages per bot | 2 | 10 | 10 |
+| Collaborators per bot | None | 1 | 5 |
+
+- **Welcome credits.** A new account on the Free plan also gets 125 credits to
+  use in its first 14 days.
+- **Live bots** are bots that aren't paused.
+- **Public install links.** Turn on **Anyone can add** on a bot's **Share**
+  tab, and anyone with the link can add the bot to their own server.
+- **Custom pages** are a bot's own pages, such as a leaderboard or a settings
+  form. Members open them in Discord from the App Launcher next to the message
+  box.
+- **Collaborators** are people you invite on a bot's **Editors** tab to build
+  it with you.
+
+Bots, Discord apps, and servers you set up before the plans started on
+November 29, 2026 keep running, even past these limits.
+
+### How AI is paid for
+
+AI is camel-builder's work, AI in your tests, and the AI your bots use in
+Discord, such as chat replies, images, voice transcription, and voice calls.
+Commands, buttons, schedules, and anything else that doesn't use AI cost
+nothing.
+
+On the Free plan, camel-builder and all your bots share the free AI. It starts
+again at the beginning of each month (UTC), and what's left doesn't carry
+over. On camelBot Plus and Pro, the plan's monthly credits take the place of
+the free AI.
+
+Once those are used up, AI uses your other credits, the ones that expire
+soonest first. Plan credits end with their month. Credits from packs never
+expire, and you can add them to any plan.
+
+When no free AI or credits are left, a bot's AI stops working and it leaves
+any voice call. Its commands and features that don't use AI keep working.
+camel-builder takes no new messages, and AI in tests stops working.
+
+### Buying credits and plans
+
+**Credits and usage**, at
+[bots.camelai.com/credits](https://bots.camelai.com/credits), shows your plan,
+what's left, and what used it, and you can buy credits or a plan there. You can
+also buy in Discord's store. On the web you can pay with a card, Apple Pay,
+Google Pay, Link, or USDC. Prices are the same on the web and in Discord.
+
+To change or cancel a plan, go back to where you bought it. A plan you cancel
+lasts until the end of the month you paid for.
