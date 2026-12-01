@@ -92,16 +92,22 @@ bot builder at bots.camelai.com. The product repository is
 - Names: the app calls itself "Camel"; the shared Discord app is "Camel's app" (its bot
   user is "camel"); the assistant is "camel-builder". camelRun's Discord channels
   were removed in November 2026; Discord bots live in camelBot.
-- camelBot is free while in beta, and AI draws on daily allowances (one per bot, one per
-  person for camel-builder and AI in tests). Never state dollar amounts.
+- Plans (since 2026-11-30): Free, camelBot Plus and camelBot Pro. Take each plan's
+  limits from `src/shared/tiers.ts` in the product repo. Free AI is one monthly pool
+  shared by camel-builder and every bot (`src/shared/free-tier.ts`), and a paid plan's
+  monthly credits replace it. People buy on the web (Stripe) or in Discord at the same
+  prices. The "Plans and AI" section of `camelbot/limits.mdx` is the one place that
+  states the free monthly credits and welcome credits; elsewhere say "free AI every
+  month". Don't state prices here: link camelai.com/pricing#bot, which keeps them.
 - Check capabilities and their boundaries against `src/runtime/bot-sdk.d.ts`,
   `src/discord/install.ts`, `src/discord/manage.ts` and `src/discord/host.ts` in the
   product repo. Bots can edit and delete their own messages. Permission-gated
   capabilities include moderation, roles, channels and threads, message history,
   reactions, and member join/leave events. Bans can optionally delete up to seven
   days of that user's messages; this is separate from deleting individual messages.
-  Member events need Discord's Server Members intent. Never claim a bot has a web
-  dashboard of its own.
+  Member events need Discord's Server Members intent. Bots can have custom pages
+  (dashboards members open inside Discord from the App Launcher); don't call them a
+  website.
 - Camel's shared app supports a per-server profile (`src/discord/server-profiles.ts`):
   every bot there shares the first-added profiled bot's look. The app name in the
   command picker and the APP tag do not change. Your own app has its own identity
