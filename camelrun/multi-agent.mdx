@@ -20,7 +20,7 @@ await client.definitions.upsert("code-reviewer", {
 });
 
 const lead = await client.agents.upsert("engineering-lead", {
-  model: "azure/gpt-6.2-sol",
+  model: "azure/gpt-6.1-terra",
   instructions: "Plan changes, delegate code reviews to the code-reviewer definition, and summarize findings.",
   builtins: ["files", "bash", "delegate"],
   repoId: repo.repoId,

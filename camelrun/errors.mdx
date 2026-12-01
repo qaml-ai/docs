@@ -1,7 +1,7 @@
 ---
 title: 'camelRun v2 error codes and HTTP status reference'
 sidebarTitle: 'Errors'
-description: 'Standard camelRun v2 error envelope, HTTP status codes, domain error codes, and CamelRunError handling in the TypeScript SDK.'
+description: 'Standard camelRun v2 error envelope, 410 V1_OPERATION_RETIRED, HTTP status codes, domain error codes, and CamelRunError handling.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/errors.md)
@@ -18,6 +18,23 @@ Every non-2xx HTTP response from camelRun v2 returns JSON in the same envelope:
 ```
 
 Branch on `error.code` and HTTP status, not on the human-readable `error.message`.
+
+## Retired v1 API (`410 V1_OPERATION_RETIRED`)
+
+The legacy v1 API (`/v1/*` and `/clients/*`) was retired on 2026-11-21. Any request to a `/v1/*` or `/clients/*` path on `run.camelai.com` returns HTTP `410 Gone` with:
+
+```json
+{
+  "error": "This operation is unavailable on the legacy API. Use CamelRun v2.",
+  "code": "V1_OPERATION_RETIRED"
+}
+```
+
+To migrate:
+
+1. Switch all endpoints from `/v1/*` to `/v2/*` (and per-agent MCP from `/v1/agents/:id/mcp` to `/v2/agents/:idOrKey/mcp`).
+2. Replace v1 API tokens with v2 tenant API keys (`cr_live_...`) created at [run.camelai.com/console](https://run.camelai.com/console).
+3. Follow the full checklist in [Migrating from v1 to v2](/camelrun/v1-to-v2).
 
 ## Handling errors in `@camelai/run`
 
@@ -54,6 +71,10 @@ try {
 | `invalid_tool_auth` / `invalid_tool_url` | Unsupported MCP `auth` type or non-HTTPS URL on a signed MCP server |
 | `invalid_svg` / `invalid_svg_files` | Empty/malformed SVG, unsupported `format`, or invalid `files` map on `POST /v2/images/render` |
 | `missing_provider_key` / `missing_provider_url` | Provider credentials or base URL not configured for the requested model |
+| `model_provider_required` / `unknown_model` | Bare model ID with no provider prefix, or model not registered for your tenant |
+| `model_price_unknown` | Model has no known platform price; add your own provider key (BYOK) or choose a priced model from `GET /v2/models?available=true` |
+| `model_context_unknown` | Custom model alias has no declared `contextWindow` on its provider record (`PUT /v2/providers/:provider`) |
+| `reasoning_required` | Explicit `"thinkingLevel": "off"` was sent to a model that requires reasoning |
 | `invalid_signature` | Invalid ElevenLabs webhook signature |
 | `realtime_model` / `realtime_voice` | Unknown or invalid realtime voice model or voice ID |
 
@@ -71,6 +92,7 @@ try {
 | Code | Cause |
 | --- | --- |
 | `spend_limit_exceeded` | Run or agent reached its `spendLimitUsd` cap, or tenant credit balance / monthly cap was exhausted |
+| `insufficient_credits` | Account has no remaining balance or BYOK runtime credit (`infraCreditUsd`) to start a run |
 
 ### `404 Not Found` and `410 Gone`
 
@@ -78,13 +100,14 @@ try {
 | --- | --- | --- |
 | `404` | `not_found` | Unknown route, token, definition, channel, or webhook |
 | `404` | `agent_not_found` / `agent_not_initialized` | Unknown agent ID/key |
-| `404` | `repo_not_found` | Unknown CamelFS repository ID |
+| `404` | `repo_not_found` | Unknown `camelFS` repository ID |
 | `404` | `run_not_found` | Unknown run ID or idempotency key |
 | `404` | `input_not_found` | Unknown pending input ID |
-| `404` | `image_not_found` / `media_not_found` | Unknown image ID |
+| `404` | `image_not_found` / `media_not_found` | Unknown image or media ID |
 | `404` | `voice_call_not_found` / `voice_session_not_found` | Unknown voice call or session ID |
+| `410` | `V1_OPERATION_RETIRED` | Request targeted a retired v1 endpoint (`/v1/*` or `/clients/*`). Switch to `/v2/*`; see [Migrating from v1 to v2](/camelrun/v1-to-v2) |
 | `410` | `input_expired` | Pending input passed its `expiresAt` deadline |
-| `410` | `vm_lost` | Underlying session VM was lost mid-exec without an execution receipt (a new VM boots from the last committed workspace) |
+| `410` | `vm_lost` | Underlying workspace container was lost mid-exec without an execution receipt (a new container boots from the last committed workspace) |
 
 ### `409 Conflict`
 
@@ -95,7 +118,7 @@ try {
 | `model_changed` / `spend_limit_changed` | Compare-and-swap mismatch on `expectedModel` or `expectedSpendLimitUsd` |
 | `agent_deleting` | Agent deletion is already in progress |
 | `input_already_resolved` | Input was already answered, denied, or expired |
-| `ref_leased` / `cas_conflict` | CamelFS write conflicted with another holder's active lease or `expectedCommit` |
+| `ref_leased` / `cas_conflict` | `camelFS` write conflicted with another holder's active lease or `expectedCommit` |
 | `duplicate_request` | Duplicate idempotency claim |
 
 ### `413 Payload Too Large`, `422 Unprocessable Entity`, `429`, and `5xx`
@@ -111,4 +134,4 @@ try {
 | `422` | `workflow_failed` | Workflow script threw an error or exceeded sandbox limits |
 | `429` | `rate_limited` | Tenant token-bucket rate limit (`rateLimitRpm`) or concurrency limit exceeded |
 | `499` | `cancelled` | Run was aborted via `POST /v2/agents/:idOrKey/abort` |
-| `502` / `503` | `svg_render_failed`, `svg_renderer_unavailable`, `moderation_upstream_error`, `tool_identity_unavailable`, `missing_provider_key` | Upstream provider error or unconfigured Worker binding/secret |
+| `502` / `503` | `model_error`, `model_cost_unresolved`, `svg_render_failed`, `svg_renderer_unavailable`, `moderation_upstream_error`, `tool_identity_unavailable`, `missing_provider_key` | Upstream provider error, unresolved variable-price settlement, or unconfigured Worker binding/secret |

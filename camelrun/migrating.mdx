@@ -74,7 +74,7 @@ For multi-worker servers or serverless functions (where a single process should 
 | Tool approval (`needs_approval`) | `requiresApproval: true` on a tool, or signed MCP `agent-runtime/approval`; resume with `agent.answerInput()` |
 | `RunContextWrapper` | `toolIdentity: { subject, context }` on the agent + `actor` on each run, signed into MCP runtime JWTs |
 | `WebSearchTool` | `builtins: ["web_search", "web_fetch"]` |
-| `CodeInterpreterTool` | `builtins: ["codemode"]` (QuickJS sandbox) and `builtins: ["bash"]` (persistent Linux session VM over `/workspace`) |
+| `CodeInterpreterTool` | `builtins: ["codemode"]` (QuickJS sandbox) and `builtins: ["bash"]` (persistent Linux container over `/workspace`) |
 | `MCPServerStreamableHttp` | `mcpServers` on an agent or definition |
 | `max_turns` | `maxSteps` (`1..100`, default `25`) plus `spendLimitUsd` per agent and per run |
 | Handoffs | Not built-in: use `builtins: ["delegate"]` or route between keyed agents using `POST /v2/decisions` |

@@ -27,9 +27,12 @@ Query parameters:
 
 | Alias | Resolves to |
 | --- | --- |
-| `camelrun/default` | `azure/gpt-6.2-sol` (or the Worker's configured `DEFAULT_MODEL`) |
+| `camelrun/default` | `azure/gpt-6.1-terra` (or the Worker's configured `DEFAULT_MODEL`; accounts on the `$1.00` starter trial credit use `azure/gpt-6-luna` until they add paid credit or BYOK) |
 | `camelrun/fast` | `openrouter/meta/muse-ember` |
-| `muse-ember` / `meta/muse-ember` | `openrouter/meta/muse-ember` |
+| `camelrun/strong` | `openrouter/google/gemini-4-carbon` |
+| `muse-ember` | `openrouter/meta/muse-ember` |
+
+On OpenRouter, camelRun enforces **Zero Data Retention** (`provider.data_collection: "deny"`) on every request.
 
 ## Bring your own provider keys (`/v2/providers`)
 
@@ -109,7 +112,7 @@ curl -s -X PATCH "https://run.camelai.com/v2/agents/support-42/model" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "anthropic/claude-sonnet-4-0",
-    "expectedModel": "azure/gpt-6.2-sol",
+    "expectedModel": "azure/gpt-6.1-terra",
     "keyScope": null
   }'
 ```

@@ -1,31 +1,36 @@
 ---
 title: 'Migrating from camelRun v1 to v2'
 sidebarTitle: 'Migrating from v1 to v2'
-description: 'Summary of breaking changes from camelRun v1 to v2: /v2 endpoints, CamelFS git-backed repos replacing volumes, SDK changes, spendLimitUsd, and history import.'
+description: 'Summary of breaking changes from camelRun v1 to v2: 410 V1_OPERATION_RETIRED, /v2 endpoints, camelFS repos, Linux containers, per-agent MCP, and spendLimitUsd.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/v1-to-v2.md)
 
-camelRun v2 is a clean-sheet replacement for v1 built on Cloudflare Workers, SQLite Durable Objects, and the Go `camelfsd` service. This guide maps every major change so you can update your integration cleanly.
+camelRun v2 is a clean-sheet replacement for v1 built on **Cloudflare Workers, SQLite Durable Objects, R2, Queues, Containers, and Browser Rendering**. This guide maps every major change so you can update your integration cleanly.
+
+<Warning>
+**v1 was retired on 2026-11-21.** All requests to `/v1/*` and `/clients/*` on `run.camelai.com` return HTTP **`410 V1_OPERATION_RETIRED`**. Update your client base paths and credentials to `/v2/*` using the mapping below.
+</Warning>
 
 ## Summary of changes
 
 | Area | camelRun v1 | camelRun v2 |
 | --- | --- | --- |
-| **API prefix** | `/v1/*` | `/v2/*` |
+| **API prefix** | `/v1/*` (returns `410 V1_OPERATION_RETIRED`) | `/v2/*` |
 | **Tenant API keys** | `art_...` | `cr_live_<tenantId>.<id>_<secret>` |
 | **Agent tokens** | `client_...` / agent token | `agt_tok_<tenantId>.<agentId>.<secret>` (agent IDs are `agt_...`) |
 | **Agent upsert** | `POST /v1/agents` with `Idempotency-Key` header | `PUT /v2/agents/:key` (optional `prompt` starts a first run in the same call) |
 | **Sending prompts** | `POST /v1/agents/:id/prompt` (`202` + poll `/requests/:req`) | `POST /v2/agents/:idOrKey/runs` (`wait: true` by default, or `wait: false` + poll `/runs/:runId` or SSE `/events`) |
 | **Streaming** | `GET /v1/agents/:id/events` + browser tokens | `GET /v2/agents/:idOrKey/events?after=...&follow=1` (`Accept: text/event-stream`) or `GET /v2/agents/:idOrKey/ws` |
-| **Files and storage** | Mutable volumes (`/v1/volumes`), snapshots, and multi-path `mounts` (`/v1/agents/:id/mounts`) | **CamelFS** Git-backed repositories (`/v2/repos`). Each agent binds one `(repoId, branch)` mounted at `/workspace` with atomic commits |
+| **Files and storage** | Mutable volumes (`/v1/volumes`), snapshots, and multi-path `mounts` (`/v1/agents/:id/mounts`) | **`camelFS`** Git-backed repositories (`/v2/repos`). Each agent binds one `(repoId, branch)` mounted at `/workspace` with atomic commits |
 | **Attachments** | Upload to `/v1/agents/:id/uploads/...` or inline base64 | Write to the agent's repo (`POST /v2/repos/:repoId/write`), then pass `files: [{ path, commit, contentType }]` on `POST /v2/agents/:idOrKey/runs` |
-| **Compute / bash** | External computer providers (`/v1/computers`) | Built-in Firecracker session VMs (`builtins: ["bash"]`) over `/workspace` with atomic Git commits |
+| **Compute / bash** | External computer providers (`/v1/computers`) | Built-in Linux containers (`builtins: ["bash"]`, Node 24, Python 3, git, ripgrep) over `/workspace` with atomic Git commits and free pre-warming |
+| **Per-agent & hosted MCP** | `/v1/agents/:id/mcp` and hosted MCP | **Both are live in v2:** per-agent MCP at **`/v2/agents/:idOrKey/mcp`** (`message` tool with SSE progress and elicitation, accepting tenant keys, `agt_tok_...`, or OAuth) and hosted tenant OAuth MCP at **`/mcp`** (and `/v2/mcp`) |
 | **End-user billing** | Built-in end-user wallets (`/v1/end-users/*`) | Removed from runtime. Track user credits in your app, pass per-run `spendLimitUsd` (with `whileRunning: "queue"`) and `actor`, and reconcile via `run.usage.costUsd` or `usage.recorded` webhooks |
 | **TypeScript SDK** | `new Agents()`, `tool()`, `schema.*` | `new CamelRun({ baseUrl, apiKey })`, `defineTool()`, `client.agents.upsert()`, `client.repos.*` |
 | **Definitions** | `def_...` revisions with `apply: "all"` | Slug-keyed `PUT /v2/definitions/:slug` |
-| **Built-in suites** | `ask_user`, `js_exec`, `schedule`, `generate_image` | `files`, `images` (`render_image`), `bash`, `codemode`, `delegate`, `workflows`, `web_search`, `web_fetch`, `human` (`ask_human`) |
-| **Workspaces / CLI / per-agent MCP server / account zip export** | `/v1/workspaces`, `@camelai/camelrun`, `/v1/agents/:id/mcp`, `/v1/account/export` | Removed in v2. Use `/v2/usage`, `/v2/billing`, `/v2/repos/:repoId/read-all`, and `/v2/agents/:idOrKey/history` directly |
+| **Built-in suites** | `ask_user`, `js_exec`, `schedule`, `generate_image` | `files`, `images` (`render_image`), `browser`, `bash`, `codemode`, `delegate`, `workflows`, `web_search`, `web_fetch`, `human` (`ask_human`), `skills`, `tool_search` |
+| **Workspaces / CLI / account zip export** | `/v1/workspaces`, `@camelai/camelrun`, `/v1/account/export` | Removed in v2. Use `/v2/usage`, `/v2/billing`, `/v2/repos/:repoId/read-all`, and `/v2/agents/:idOrKey/history` directly |
 
 ## 1. Update SDK initialization and tools
 
@@ -52,7 +57,7 @@ const lookupOrder = defineTool({
 });
 
 const agent = await client.agents.upsert("support-user-123", {
-  model: "azure/gpt-6.2-sol",
+  model: "azure/gpt-6.1-terra",
   instructions: "Help users with their orders.",
   tools: [lookupOrder],
   builtins: ["files", "human"],
@@ -65,7 +70,7 @@ const run = await agent.run("Where is order 42?", {
 });
 ```
 
-## 2. Replace volumes and mounts with CamelFS repos
+## 2. Replace volumes and mounts with `camelFS` repos
 
 Instead of creating `/v1/volumes` and passing `mounts: [...]`, create a `/v2/repos` repository and bind `repoId` and `branch` on the agent:
 
@@ -95,9 +100,11 @@ const run = await agent.run("Read this invoice.", {
 - **Important**: Per-run `spendLimitUsd` requires `whileRunning: "queue"`. Requests combining `spendLimitUsd` and `whileRunning: "steer"` fail with `400 invalid_spend_limit`.
 - If you previously used `/v1/end-users/*`, move customer balance checks to your application backend, pass `spendLimitUsd` on each run, and deduct actual spend from `run.usage.costUsd` or `usage.recorded` webhooks.
 
-## 4. Update signed MCP servers and human inputs
+## 4. Update MCP endpoints, signed MCP tools, and human inputs
 
-- Point your JWT verifier's JWKS URL to `https://run.camelai.com/v2/.well-known/jwks.json` and update expected `iss` to `https://run.camelai.com/v2`.
+- **Per-agent MCP** moved from `/v1/agents/:id/mcp` to **`https://run.camelai.com/v2/agents/:idOrKey/mcp`**. It accepts either a tenant API key (`cr_live_...`), the agent's scoped token (`agt_tok_...`), or OAuth sign-in, and exposes the `message({ text, requestId? })` tool with SSE progress notifications and MCP elicitation.
+- **Hosted tenant MCP** is live at **`https://run.camelai.com/mcp`** (and `/v2/mcp`) with OAuth sign-in or `Authorization: Bearer cr_live_...`.
+- For **signed remote MCP servers** that your agent calls, point your JWT verifier's JWKS URL to `https://run.camelai.com/v2/.well-known/jwks.json` and update expected `iss` to `https://run.camelai.com/v2`.
 - Set `toolIdentity: { subject, context }` on `PUT /v2/agents/:key` (replacing top-level `subject` / `context`) and pass `actor` per run on `POST /v2/agents/:idOrKey/runs`.
 - Answer pending inputs via `POST /v2/agents/:idOrKey/inputs/:inputId` with `{ approved, answer, wait, actor }`. Signed MCP inputs and actor-bound runs require a tenant API key (`cr_live_...`).
 

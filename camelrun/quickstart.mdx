@@ -1,46 +1,113 @@
 ---
 title: 'camelRun v2 quickstart: run your first AI agent'
 sidebarTitle: 'Quickstart'
-description: 'Install @camelai/run, upsert a durable keyed agent with a local tool, stream a run, and call the /v2 REST API.'
+description: 'Create an API key in run.camelai.com/console, run your first durable agent in one curl call, connect via Hosted MCP, or add local tools with @camelai/run.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/quickstart.md)
 
-This guide gets a durable camelRun v2 agent running in a few minutes. Your tool runs inside your own process over a hibernatable WebSocket while camelRun executes the model loop, stores history, and manages retries.
+Get a durable camelRun v2 agent running in under a minute at `https://run.camelai.com`.
 
-## Prerequisites
+<Note>
+Every verified sign-up (Google, GitHub, or email) starts with **`$1.00` in free model credit** gated to **`azure/gpt-6-luna`** until you add paid credit or your own provider key (BYOK), plus **`$5` in BYOK runtime credit**. See [Pricing and billing](/camelrun/pricing).
+</Note>
 
-- Node 22 or later, Bun, Deno, or Cloudflare Workers
-- A camelRun v2 tenant API key (`cr_live_<tenantId>.<id>_<secret>`)
+## 1. Create an API key
 
-Export your API key and base URL:
+Sign in to the console at [run.camelai.com/console](https://run.camelai.com/console), create a tenant API key (`cr_live_...`), and export it:
 
 ```bash
-export CAMELRUN_BASE_URL="https://run.camelai.com"
 export CAMELRUN_API_KEY="cr_live_..."
 ```
 
-Keep tenant API keys on your server. Never embed them in browser code.
+Keep tenant API keys on your server. Never ship `cr_live_...` keys to browser code. For client-side apps, use the agent's scoped token (`agt_tok_...`) instead.
 
-## Run your first agent with the TypeScript SDK
+## 2. Run your first agent in one `curl` call
+
+`PUT /v2/agents/:key` creates a durable keyed agent (or updates the existing one) and can run its first prompt in the same request when you include `prompt` and `"wait": true`:
+
+```bash
+curl -sfS -X PUT "https://run.camelai.com/v2/agents/quickstart" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "instructions": "You are a concise assistant.",
+    "prompt": "Write a haiku about durable agents.",
+    "wait": true
+  }' | jq '{id, key, model, status: .run.status, text: .run.text, error: .run.error}'
+```
+
+The `-f` flag tells `curl` to exit non-zero on HTTP 4xx/5xx responses; inspect `.run.status` and `.run.error` in the JSON body (or see [Errors](/camelrun/errors) for error codes).
+
+Send a follow-up turn on the same agent and its saved conversation history:
+
+```bash
+curl -sfS -X POST "https://run.camelai.com/v2/agents/quickstart/runs" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prompt": "Now write one about versioned workspaces.",
+    "idempotencyKey": "haiku-2",
+    "wait": true
+  }' | jq '{id, status, text, usage, error}'
+```
+
+Stream events live over Server-Sent Events (SSE) for an async run (`wait: false`):
+
+```bash
+RUN_ID=$(curl -sfS -X POST "https://run.camelai.com/v2/agents/quickstart/runs" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "Count to five slowly.", "wait": false}' | jq -r .id)
+
+curl -N "https://run.camelai.com/v2/agents/quickstart/events?after=0&runId=$RUN_ID" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Accept: text/event-stream"
+```
+
+## 3. Connect from Claude Code, Codex, or any MCP client
+
+camelRun exposes a hosted tenant MCP server at `https://run.camelai.com/mcp` with OAuth sign-in (or `Authorization: Bearer $CAMELRUN_API_KEY`):
+
+```bash
+claude mcp add --transport http camelrun https://run.camelai.com/mcp
+# Then run /mcp in Claude Code to sign in
+
+codex mcp add camelrun --url https://run.camelai.com/mcp && codex mcp login camelrun
+```
+
+Every individual agent is also its own MCP server at `https://run.camelai.com/v2/agents/:idOrKey/mcp`, exposing a `message` tool that accepts a tenant key, the agent's scoped token (`agt_tok_...`), or OAuth.
+
+## 4. Choose a model
+
+When you omit `model` (or pass `camelrun/default`), camelRun runs the production default **`azure/gpt-6.1-terra`** (or **`azure/gpt-6-luna`** while spending the `$1.00` starter trial credit). List every model currently available to your account:
+
+```bash
+curl -sfS "https://run.camelai.com/v2/models?available=true" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq -r '.[].id'
+```
+
+To use your own OpenAI, Anthropic, Gemini, OpenRouter, Azure, or custom provider key, store it once with `PUT /v2/providers/:provider`. See [Models and keys](/camelrun/models-and-keys).
+
+## 5. Add local tools with the TypeScript SDK
+
+When you want an agent to call tools that run inside your own process (keeping your credentials and database access on your machine), install `@camelai/run` (zero runtime dependencies; runs on Node 22+, Bun, Deno, and Cloudflare Workers):
 
 <Steps>
   <Step title="Install @camelai/run">
     ```bash
     npm install @camelai/run
     ```
-
-    `@camelai/run` v2 has zero runtime dependencies and uses standard `fetch` and `WebSocket`.
   </Step>
 
-  <Step title="Create and run an agent">
+  <Step title="Create and run an agent with a local tool">
     Save this as `quickstart.mts`:
 
     ```ts quickstart.mts
-    import { CamelRun, defineTool } from "@camelai/run";
+    import { CamelRun, CamelRunError, defineTool } from "@camelai/run";
 
     const client = new CamelRun({
-      baseUrl: process.env.CAMELRUN_BASE_URL ?? "https://run.camelai.com",
+      baseUrl: "https://run.camelai.com",
       apiKey: process.env.CAMELRUN_API_KEY!,
     });
 
@@ -61,16 +128,23 @@ Keep tenant API keys on your server. Never embed them in browser code.
       }),
     });
 
-    // Upsert by key: running this script again reuses the same agent and history.
-    const agent = await client.agents.upsert("quickstart", {
-      instructions: "You are a concise assistant.",
-      tools: [weather],
-    });
+    try {
+      // Upsert by key: running this script again reuses the same agent and history.
+      const agent = await client.agents.upsert("quickstart", {
+        instructions: "You are a concise assistant.",
+        tools: [weather],
+      });
 
-    const run = await agent.run("Should I bring an umbrella in Lisbon today?");
-    console.log(run.text);
-
-    client.close();
+      const run = await agent.run("Should I bring an umbrella in Lisbon today?");
+      console.log(run.text);
+    } catch (err) {
+      if (err instanceof CamelRunError) {
+        console.error(`camelRun error (${err.status} ${err.code}):`, err.message);
+      }
+      throw err;
+    } finally {
+      client.close();
+    }
     ```
 
     Run it:
@@ -101,78 +175,12 @@ Keep tenant API keys on your server. Never embed them in browser code.
   </Step>
 </Steps>
 
-## Choose a model
-
-When you omit `model`, camelRun uses the runtime default (`azure/gpt-6.2-sol`, also aliased as `camelrun/default`). You can inspect every model available to your tenant:
-
-```bash
-curl -s "$CAMELRUN_BASE_URL/v2/models?available=true" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq -r '.[].id'
-```
-
-Pass any model ID to `upsert`:
-
-```ts
-const agent = await client.agents.upsert("quickstart", {
-  model: "openrouter/meta/muse-ember",
-  instructions: "You are a concise assistant.",
-  tools: [weather],
-});
-```
-
-To use your own OpenAI, Anthropic, Gemini, OpenRouter, Azure, or custom provider key, store it once with `PUT /v2/providers/:provider`. See [Models and keys](/camelrun/models-and-keys).
-
-## Run with curl
-
-Every HTTP endpoint works directly with `curl` or any language's HTTP client. You can even create an agent and start its first run in a single `PUT /v2/agents/:key` call by including `prompt`:
-
-```bash
-BASE="${CAMELRUN_BASE_URL:-https://run.camelai.com}"
-AUTH="Authorization: Bearer $CAMELRUN_API_KEY"
-
-# Create (or update) a keyed agent and run a first prompt synchronously (wait defaults to true)
-curl -s -X PUT "$BASE/v2/agents/quickstart-curl" \
-  -H "$AUTH" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "instructions": "You are a concise assistant.",
-    "prompt": "Write a haiku about durable agents.",
-    "wait": true
-  }' | jq '{id, key, model, text: .run.text, status: .run.status}'
-```
-
-Send a follow-up run on the same agent:
-
-```bash
-curl -s -X POST "$BASE/v2/agents/quickstart-curl/runs" \
-  -H "$AUTH" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "prompt": "Now write one about Git-backed workspaces.",
-    "idempotencyKey": "haiku-2",
-    "wait": true
-  }' | jq '{id, status, text, usage}'
-```
-
-Stream events for an async run (`wait: false`) using SSE:
-
-```bash
-RUN_ID=$(curl -s -X POST "$BASE/v2/agents/quickstart-curl/runs" \
-  -H "$AUTH" \
-  -H "Content-Type: application/json" \
-  -d '{"prompt": "Count to five slowly.", "wait": false}' | jq -r .id)
-
-curl -N "$BASE/v2/agents/quickstart-curl/events?after=0&runId=$RUN_ID" \
-  -H "$AUTH" \
-  -H "Accept: text/event-stream"
-```
-
 ## What just happened
 
-- `client.agents.upsert("quickstart", ...)` created a durable agent keyed by `"quickstart"` (or updated it if it already existed) and returned an `AgentHandle` carrying its `id` (`agt_...`), `key`, and scoped `agentToken` (`agt_tok_...`).
-- Because `weather` has an `execute` function, the SDK automatically opened a WebSocket to `/v2/agents/:idOrKey/ws`, registered `["weather"]`, executed the tool when the model called it, and returned the result.
-- `agent.run()` submitted the prompt with `wait: true` and returned a `RunRecord` containing `status`, `text`, `output`, `inputs`, `toolCalls`, `filesChanged`, `usage`, and `error`. If `status === "failed"`, `agent.run()` throws a `CamelRunError` unless you pass `{ throwOnError: false }`.
-- `client.close()` closed the local WebSocket cleanly while the agent remained stored in camelRun.
+- `PUT /v2/agents/quickstart` created a durable agent keyed by `"quickstart"` (or updated it if it already existed) and returned its `id` (`agt_...`), `key`, and scoped `agentToken` (`agt_tok_...`).
+- When a tool has an `execute` function in `@camelai/run`, the SDK opens a hibernatable WebSocket to `/v2/agents/:idOrKey/ws`, registers the tool, runs `execute` locally when the model invokes it, and sends the result back.
+- `agent.run()` submits the prompt with `wait: true` and returns a `RunRecord` containing `status`, `text`, `output`, `inputs`, `toolCalls`, `filesChanged`, `usage`, and `error`. If `status === "failed"`, `agent.run()` throws a `CamelRunError` unless you pass `{ throwOnError: false }`.
+- `client.close()` closes the local WebSocket while the agent stays stored in camelRun at `$0` while idle.
 
 ## Next steps
 
@@ -180,8 +188,8 @@ curl -N "$BASE/v2/agents/quickstart-curl/events?after=0&runId=$RUN_ID" \
   <Card title="Concepts" icon="book" href="/camelrun/concepts">
     Learn about keyed agents, queue modes, steering, compaction, forking, and dreaming.
   </Card>
-  <Card title="Files and CamelFS" icon="folder-git-2" href="/camelrun/files">
-    Attach Git-backed repositories, read and write files, and run bash in session VMs.
+  <Card title="Files and camelFS" icon="folder-git-2" href="/camelrun/files">
+    Attach Git-backed repositories, read and write files, and run bash in Linux containers.
   </Card>
   <Card title="Tools" icon="wrench" href="/camelrun/tools">
     Compare local WebSocket tools, HTTP webhook tools, signed MCP servers, and built-ins.

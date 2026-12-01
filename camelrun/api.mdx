@@ -22,6 +22,9 @@ All JSON responses use `application/json`. Errors use the standard envelope:
 | `GET /v2` | None | v2 root health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
 | `GET /v2/health` | None | v2 health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
 | `GET /v2/.well-known/jwks.json` | None | Public Ed25519 JWKS for verifying runtime MCP tool JWTs (`Cache-Control: public, max-age=60`) |
+| `POST /mcp` / `POST /v2/mcp` | Tenant or OAuth | Hosted tenant Streamable HTTP MCP server |
+| `POST /v2/agents/:idOrKey/mcp` | Tenant, Agent, or OAuth | Per-agent Streamable HTTP MCP server (`message` tool with SSE progress and elicitation) |
+| `GET /.well-known/oauth-protected-resource*` | None | RFC 9728 OAuth protected resource metadata for `/mcp`, `/v2/mcp`, and `/v2/agents/:idOrKey/mcp` |
 
 ## Tenants, tokens, providers, models, and billing
 
@@ -41,7 +44,8 @@ All JSON responses use `application/json`. Errors use the standard envelope:
 | `DELETE /v2/key-scopes/:scope` | Tenant | Delete an entire key scope |
 | `GET /v2/models` | Tenant | List catalog and alias models (`?provider=&available=true&keyScope=`) |
 | `GET /v2/usage` | Tenant | Daily usage rows (`?days=30`, clamped `1..365`) -> `{ days: [...] }` |
-| `GET /v2/billing` | Tenant | `{ balanceUsd, monthlyCapUsd, busyAgents, usage }` |
+| `GET /v2/billing` | Tenant | `{ balanceUsd, infraCreditUsd?, monthlyCapUsd, busyAgents, usage }` |
+| `POST /v2/billing/checkout` | Tenant | Create a Stripe Checkout session (`{ amountUsd }`, `$5` to `$1,000` + 5.5% fee) -> `{ url }` |
 | `POST /v2/billing/credits` | Admin (`X-Admin-Key`) | Idempotently grant credits (`{ tenantId?, amountUsd, refId, note? }`) |
 
 ## Definitions
@@ -108,7 +112,7 @@ All JSON responses use `application/json`. Errors use the standard envelope:
 
 ```json
 {
-  "model": "azure/gpt-6.2-sol",
+  "model": "azure/gpt-6.1-terra",
   "keyScope": null,
   "instructions": "Be concise.",
   "definition": "optional-slug",
@@ -132,7 +136,7 @@ All JSON responses use `application/json`. Errors use the standard envelope:
     }
   ],
   "toolIdentity": { "subject": "user_42", "context": { "orgId": "org_1" } },
-  "builtins": ["files", "images", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human"],
+  "builtins": ["files", "images", "browser", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human", "skills", "tool_search"],
   "queue": { "mode": "each", "windowMs": 0 },
   "repoId": "repo_...",
   "branch": "refs/heads/main",

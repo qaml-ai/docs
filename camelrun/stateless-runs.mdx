@@ -117,6 +117,6 @@ curl -s -X POST "https://run.camelai.com/v2/decisions" \
 | `input` | `string` | Yes | Non-empty text to classify |
 | `choices` | `string[]` | Yes | Non-empty list of allowed labels |
 | `instructions` | `string` | No | Custom classification instructions |
-| `model` | `string` | No | Model ID (defaults to runtime default) |
+| `model` | `string` | No | Model ID (defaults to `openrouter/typesafe/jev-1.14`, TypeSafe Jev 1.14) |
 
 Both `POST /v2/runs` and `POST /v2/decisions` require a tenant API key (`cr_live_...`).

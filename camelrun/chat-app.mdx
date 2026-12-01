@@ -35,7 +35,7 @@ const client = new CamelRun({ baseUrl: BASE_URL, apiKey: API_KEY });
 
 async function ensureThreadAgent(userId: string, threadId: string) {
   return client.agents.upsert(`thread-${threadId}`, {
-    model: "azure/gpt-6.2-sol",
+    model: "azure/gpt-6.1-terra",
     instructions: "You are a helpful product assistant.",
     builtins: ["files", "web_search", "human"],
     toolIdentity: {

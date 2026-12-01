@@ -1,15 +1,15 @@
 ---
-title: 'camelRun v2: durable AI agent runtime and CamelFS'
+title: 'camelRun v2: durable AI agent runtime and camelFS'
 sidebarTitle: 'Overview'
-description: 'camelRun v2 hosts durable keyed AI agents on Cloudflare Durable Objects with CamelFS git-backed repositories, session VMs, MCP tools, and streaming.'
+description: 'camelRun v2 hosts durable keyed AI agents on Cloudflare Durable Objects with camelFS git-backed repositories, Linux containers, MCP, and streaming.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/overview.md)
 
-camelRun v2 is camelAI's durable AI agent runtime served at `https://run.camelai.com/v2`. You define an agent by key, give it instructions, built-in suites, MCP servers, HTTP webhook tools, or local tools served over a hibernatable WebSocket. camelRun runs the model loop, stores conversation history and Git-backed workspace files in CamelFS, compacts long contexts, executes bash inside persistent session VMs, and wakes agents on schedules or inbound channels.
+camelRun v2 is camelAI's durable AI agent runtime served at `https://run.camelai.com/v2`. You define an agent by key, give it instructions, built-in suites, MCP servers, HTTP webhook tools, or local tools served over a hibernatable WebSocket. camelRun runs the model loop, stores conversation history and Git-backed workspace files in `camelFS`, compacts long contexts, executes `bash` inside persistent Linux containers (Node 24, Python 3, git, ripgrep), and wakes agents on schedules or inbound channels.
 
 <Note>
-**Upgrading from camelRun v1?** camelRun v2 replaces `/v1/*` with `/v2/*`, replaces mutable volumes and mounts with CamelFS git-backed repositories (`/v2/repos`), and moves end-user credit enforcement to your application with per-run and per-agent `spendLimitUsd`. See [Migrating from v1 to v2](/camelrun/v1-to-v2).
+**Upgrading from camelRun v1?** `/v1/*` and `/clients/*` were retired on 2026-11-21 and return `410 V1_OPERATION_RETIRED`. camelRun v2 replaces `/v1/*` with `/v2/*`, replaces mutable volumes and mounts with `camelFS` git-backed repositories (`/v2/repos`), serves per-agent MCP at `/v2/agents/:idOrKey/mcp`, and moves end-user credit enforcement to your application with `spendLimitUsd`. See [Migrating from v1 to v2](/camelrun/v1-to-v2).
 </Note>
 
 ```ts TypeScript
@@ -44,8 +44,11 @@ client.close();
 | | |
 | --- | --- |
 | **API base** | `https://run.camelai.com/v2` |
+| **Hosted tenant MCP** | `https://run.camelai.com/mcp` (and `/v2/mcp`) |
+| **Per-agent MCP** | `https://run.camelai.com/v2/agents/:idOrKey/mcp` |
 | **Health check** | `GET /v2/health` |
 | **JWKS (runtime tool auth)** | `GET /v2/.well-known/jwks.json` |
+| **Default model** | `azure/gpt-6.1-terra` (`azure/gpt-6-luna` on `$1.00` starter trial credit) |
 | **TypeScript SDK** | `@camelai/run` (`2.0.0`, zero dependencies) |
 
 ## What you get
@@ -54,8 +57,8 @@ client.close();
   <Card title="Durable keyed agents" icon="database" href="/camelrun/concepts">
     Upsert an agent by key with `PUT /v2/agents/:key`. History, schedules, pending inputs, and configuration persist until you delete it.
   </Card>
-  <Card title="CamelFS repositories and session VMs" icon="folder-git-2" href="/camelrun/files">
-    Every agent can bind a Git-backed repository at `/workspace` with atomic commits, branches, checkpoints, restore, and persistent bash VMs.
+  <Card title="camelFS repositories and Linux containers" icon="folder-git-2" href="/camelrun/files">
+    Every agent can bind a Git-backed repository at `/workspace` with atomic commits, branches, checkpoints, restore, and persistent Linux `bash` containers.
   </Card>
   <Card title="Tools anywhere" icon="wrench" href="/camelrun/tools">
     Run tools locally over a hibernatable WebSocket, behind HTTP webhooks, via signed MCP servers with runtime JWTs, or with built-in suites.
@@ -81,7 +84,7 @@ client.close();
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/camelrun/quickstart">
-    Install `@camelai/run`, upsert a keyed agent with a local tool, and stream its response.
+    Create an API key in `run.camelai.com/console`, run your first agent in one `curl` call, or connect via Hosted MCP.
   </Card>
   <Card title="Build a chat app" icon="messages-square" href="/camelrun/chat-app">
     Stream runs into your UI over SSE or WebSocket without exposing your tenant API key.

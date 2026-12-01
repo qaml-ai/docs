@@ -71,7 +71,7 @@ Inside workflow code, the global `wf` object provides seven replay-cached primit
 | Method | Description |
 | --- | --- |
 | `await wf.agent(prompt, opts?)` | Runs a prompt on the agent (supports `opts.outputSchema`) and returns `run.output ?? run.text`. Cached by step index and arguments. |
-| `await wf.bash(command, opts?)` | Runs the `bash` tool inside the agent's session VM and returns its result. |
+| `await wf.bash(command, opts?)` | Runs the `bash` tool inside the agent's Linux container and returns its result. |
 | `await wf.commit(message?)` | Calls `repo_checkpoint` to create a named checkpoint ref on the agent's repository. |
 | `await wf.tool(name, args?)` | Invokes any tool configured on the agent (built-in, local WebSocket, webhook, or MCP) by name. |
 | `await wf.step(name, async () => ...)` | Memoizes any custom async JavaScript block under `name` so replays skip recomputation. |

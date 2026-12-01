@@ -28,7 +28,7 @@ const me = await client.me();
 
 ### `GET /v2/billing`
 
-Returns `balanceUsd`, `monthlyCapUsd`, `busyAgents`, and the last 90 daily `(day, model)` usage rows including `runsCount`, `inputTokens`, `outputTokens`, `vmMs`, and `costUsd`.
+Returns `balanceUsd`, `infraCreditUsd` (remaining BYOK runtime credit), `monthlyCapUsd`, `busyAgents`, and the last 90 daily `(day, model)` usage rows including `runsCount`, `inputTokens`, `outputTokens`, `vmMs`, `agentMs`, and `costUsd`.
 
 ### `GET /v2/usage?days=30`
 

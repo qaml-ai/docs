@@ -1,7 +1,7 @@
 ---
-title: 'Files, CamelFS repositories, and session VMs in camelRun v2'
-sidebarTitle: 'Files and CamelFS'
-description: 'Store agent files in CamelFS Git-backed repositories (/v2/repos), attach pinned files to runs, and run persistent bash shells at /workspace.'
+title: 'Files, camelFS repositories, and Linux containers in camelRun v2'
+sidebarTitle: 'Files and camelFS'
+description: 'Store agent files in camelFS Git-backed repositories (/v2/repos), attach pinned files to runs, and run persistent bash shells in Linux containers at /workspace.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/files.md)
@@ -77,7 +77,7 @@ console.log(write.commit, write.changed);
 ```
 
 - Pass `expectedCommit` to prevent conflicting overwrites (a mismatch returns a conflict error).
-- If an agent currently holds a live session VM lease on `(lineage, ref)`, writes with the matching `holder` apply directly into the running VM's `/workspace` and commit the updated tree. Writes from a different holder return `409 ref_leased`.
+- If an agent currently holds a live container lease on `(lineage, ref)`, writes with the matching `holder` apply directly into the running container's `/workspace` and commit the updated tree. Writes from a different holder return `409 ref_leased`.
 
 ## Attach files to a run
 
@@ -126,12 +126,13 @@ Enabling the `files` built-in suite gives the agent direct Git-backed workspace 
 | `repo_restore` | Restore the branch to a target commit SHA |
 | `repo_history` | List recent commits on the current branch |
 
-## Persistent bash session VMs (`builtins: ["bash"]`)
+## Persistent Linux containers (`builtins: ["bash"]`)
 
-Enabling the `bash` built-in suite gives the agent a persistent Linux session VM mounted over its repository at `/workspace`:
+Enabling the `bash` built-in suite gives the agent a persistent Linux container (with **Node 24, Python 3, git, and ripgrep** pre-installed) mounted over its repository at `/workspace`:
 
-- **One VM per `(lineage, ref)`**: Shell state (`cwd` and exported environment variables) persists across `bash` calls during a session.
-- **Lazy FUSE + OverlayFS**: On Firecracker hosts, the VM boots with a read-only FUSE lowerdir that lazily fetches immutable blobs on demand under a writable `overlayfs` at `/workspace`.
-- **Atomic post-command commits**: After every `bash` command finishes, `camelfsd` scans only changed files in the overlay upperdir and commits them atomically back to the branch. Changed paths are reported in `run.filesChanged`.
-- **Metered execution**: Active execution time is recorded in `run.usage.vmMs` and billed at `$0.05` per 1,000 VM seconds.
+- **One container per `(lineage, ref)`**: Shell state (`cwd` and exported environment variables) persists across `bash` calls during a session.
+- **Free pre-warming**: camelRun starts warming the workspace container at run start for `bash` agents at no charge.
+- **Lazy FUSE + OverlayFS**: The container boots with a read-only FUSE lowerdir that lazily fetches immutable blobs from `camelFS` under a writable `overlayfs` at `/workspace`.
+- **Atomic post-command commits**: After every `bash` command finishes, `camelFS` scans only changed files in the overlay upperdir and commits them atomically back to the branch. Changed paths are reported in `run.filesChanged`.
+- **Metered execution**: Active command execution time is recorded in `run.usage.vmMs` and billed at `$0.00005/sec` (`$0.18/hr`). Idle container time and pre-warming are `$0`.
 - **Seamless coexistence**: File tools (`write_file`, `edit_file`, `delete_file`) and `bash` share the same agent lease so they never conflict during a turn.

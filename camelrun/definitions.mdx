@@ -14,7 +14,7 @@ Use `PUT /v2/definitions/:slug` (or `client.definitions.upsert(slug, config)`):
 
 ```ts
 const def = await client.definitions.upsert("support-triage", {
-  model: "azure/gpt-6.2-sol",
+  model: "azure/gpt-6.1-terra",
   instructions: "Triage incoming customer tickets. Ask clarifying questions when needed.",
   builtins: ["files", "web_search", "human"],
   mcpServers: [
@@ -40,7 +40,7 @@ curl -s -X PUT "https://run.camelai.com/v2/definitions/support-triage" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "azure/gpt-6.2-sol",
+    "model": "azure/gpt-6.1-terra",
     "instructions": "Triage incoming customer tickets.",
     "builtins": ["files", "human"],
     "spendLimitUsd": 5

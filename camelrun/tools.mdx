@@ -159,15 +159,25 @@ Enable built-in capabilities by listing suite names in `builtins`:
 
 | Suite | Tools exposed | Description |
 | --- | --- | --- |
-| `files` | `read_file`, `view_image`, `write_file`, `edit_file`, `list_files`, `grep_files`, `delete_file`, `repo_checkpoint`, `repo_restore`, `repo_history` | Git-backed workspace file operations on the agent's CamelFS repository |
+| `files` | `read_file`, `view_image`, `write_file`, `edit_file`, `list_files`, `grep_files`, `delete_file`, `repo_checkpoint`, `repo_restore`, `repo_history` | Git-backed workspace file operations on the agent's `camelFS` repository |
 | `images` | `render_image` | Render an SVG (with optional repo image inputs) to PNG, save it in the repo, and inspect the result |
-| `bash` | `bash` | Persistent bash shell over `/workspace` inside a session VM with atomic Git commits |
+| `browser` | Browser tools | Render pages, capture screenshots/markdown, and extract content via Cloudflare Browser Rendering (Kitesurf default, Chromium optional, or your own CDP browser) |
+| `bash` | `bash` | Persistent Linux container (Node 24, Python 3, git, ripgrep) over `/workspace` with atomic Git commits and free pre-warming |
 | `codemode` | `codemode` | Execute sandboxed async JavaScript in QuickJS with access to `tools.<name>(args)` and `fs.readFile` / `fs.writeFile` / `fs.readdir` |
 | `delegate` | `delegate`, `spawn_agent`, `send_message`, `wait_agent` | Synchronous and asynchronous child-agent delegation |
 | `workflows` | `workflow_run` | Run deterministic replay-cached JavaScript workflows with `wf.*` |
-| `web_search` | `web_search` | Search the web (`query`, optional `limit`) |
+| `web_search` | `web_search` | Search the web (`query`, optional `limit`) via Cloudflare Web Search (Ceramic default) or Exa, Brave, or Parallel |
 | `web_fetch` | `web_fetch` | Fetch an HTTP/HTTPS URL (`url`, optional `maxChars`) |
 | `human` | `ask_human` | Pause the run and ask a human a question (`question`, optional `options`) |
+| `skills` | `read_skill`, `search_skills` | Discover and read tenant-scoped skills (`/v2/skills`) and repo-local `.agents/skills/*/SKILL.md` bundles |
+| `tool_search` | `tool_search` | Search deferred tools on demand when an agent has many tools configured |
+
+## Connecting MCP clients to camelRun
+
+In addition to attaching external `mcpServers` to your agents, camelRun itself serves two Streamable HTTP MCP surfaces:
+
+- **Hosted tenant MCP (`https://run.camelai.com/mcp` and `/v2/mcp`):** Manage agents, runs, repos, definitions, skills, schedules, models, and billing from Claude Code, Codex, Cursor, or any MCP client using OAuth or `Authorization: Bearer $CAMELRUN_API_KEY`.
+- **Per-agent MCP (`https://run.camelai.com/v2/agents/:idOrKey/mcp`):** Expose any individual agent as a single-tool MCP server (`message({ text, requestId? })`) with SSE progress notifications and MCP elicitation, accepting a tenant key (`cr_live_...`), the agent's scoped token (`agt_tok_...`), or OAuth.
 
 ### Using `codemode`
 

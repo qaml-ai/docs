@@ -51,7 +51,7 @@ What an agent token **can** do (for that one agent only):
 
 - Read agent state (`GET /v2/agents/:idOrKey`), runs, history, events, schedules, and pending inputs
 - Start runs (`POST /v2/agents/:idOrKey/runs` without `actor`), abort runs, compact/reset context, run workflows, trigger dreaming
-- Open WebSocket tool/event sessions (`/v2/agents/:idOrKey/ws`) and voice sessions (`/v2/voice/sessions`)
+- Open WebSocket tool/event sessions (`/v2/agents/:idOrKey/ws`), per-agent MCP (`/v2/agents/:idOrKey/mcp`), and voice sessions (`/v2/voice/sessions`)
 - Answer standard `ask_human` and `requiresApproval` inputs (`POST /v2/agents/:idOrKey/inputs/:inputId`) on non-actor runs
 
 What an agent token **cannot** do (returns `403 forbidden`):

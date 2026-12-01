@@ -1,12 +1,12 @@
 ---
-title: 'camelRun v2 concepts: durable agents, runs, CamelFS, and tools'
+title: 'camelRun v2 concepts: durable agents, runs, camelFS, and tools'
 sidebarTitle: 'Concepts'
-description: 'How camelRun v2 works: durable keyed agents, CamelFS repos and session VMs, runs, queue and steer modes, compaction, dreaming, forking, and tools.'
+description: 'How camelRun v2 works: durable keyed agents, camelFS repos and Linux containers, runs, queue and steer modes, compaction, dreaming, forking, and tools.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/concepts.md)
 
-camelRun v2 is built around two primitives: **durable keyed agents** (`AgentDO`) and **Git-backed repositories with session VMs** (CamelFS). Every piece of agent state (configuration, conversation history, compactions, runs, pending inputs, schedules, workflow step caches, and voice sessions) persists in camelRun rather than your application process.
+camelRun v2 is built around two primitives: **durable keyed agents** (`AgentDO`) and **Git-backed repositories with Linux containers** (`camelFS`). Every piece of agent state (configuration, conversation history, compactions, runs, pending inputs, schedules, workflow step caches, and voice sessions) persists in camelRun rather than your application process.
 
 ## Durable keyed agents
 
@@ -14,7 +14,7 @@ You address an agent by its **key** (your own identifier such as `user-123` or `
 
 ```ts
 const agent = await client.agents.upsert("user-123", {
-  model: "azure/gpt-6.2-sol",
+  model: "azure/gpt-6.1-terra",
   instructions: "You help users troubleshoot deployments.",
   builtins: ["files", "bash", "web_search", "human"],
   repoId: repo.repoId,
@@ -30,13 +30,13 @@ const agent = await client.agents.upsert("user-123", {
 - `idleTtlSeconds` controls automatic expiration after inactivity.
 - Deleting an agent (`DELETE /v2/agents/:idOrKey`) cancels in-flight work, destroys its Durable Object state, and frees the key.
 
-## CamelFS repositories and session VMs
+## `camelFS` repositories and Linux containers
 
-Mutable v1 volumes and multi-path mounts are replaced in v2 by **CamelFS**, a content-addressed Git-like repository service (`/v2/repos`):
+Mutable v1 volumes and multi-path mounts are replaced in v2 by **`camelFS`**, a content-addressed Git-like repository service (`/v2/repos`):
 
 - An agent binds to at most one repository (`repoId`) and branch (`branch`, default `refs/heads/main`). If you omit `repoId` and enable file or bash tools, camelRun provisions a repository automatically (or you can call `PUT /v2/agents/:idOrKey/repo`).
-- Inside the agent's session VM (`builtins: ["bash"]`), the bound repository is mounted at `/workspace` with a persistent bash shell. Every command runs atomically and commits changed files back to the branch.
-- File tools (`builtins: ["files"]`) and the `/v2/repos/:repoId/*` API read and write commits directly. When a VM is active for the same agent, CamelFS applies API/tool file writes directly into the live `/workspace` and commits the new tree without conflicts.
+- Inside the agent's Linux container (`builtins: ["bash"]`, with Node 24, Python 3, git, and ripgrep), the bound repository is mounted at `/workspace` with a persistent bash shell. Containers pre-warm for free at run start, and every command commits changed files atomically back to the branch.
+- File tools (`builtins: ["files"]`) and the `/v2/repos/:repoId/*` API read and write commits directly. When a container is active for the same agent, `camelFS` applies API/tool file writes directly into the live `/workspace` and commits the new tree without conflicts.
 
 See [Files and CamelFS](/camelrun/files).
 
@@ -92,7 +92,7 @@ When `dreaming: { enabled: true, idleSeconds: 3600 }` is configured on an agent,
 | **Local WebSocket tools** | Pass `defineTool({ name, description, parameters, execute })` in `tools` | Long-lived servers or local scripts where tools run in your process over `/v2/agents/:idOrKey/ws` |
 | **HTTP webhook tools** | Pass `{ name, description, parameters, url, headers?, requiresApproval? }` in `tools` | Stateless HTTP endpoints, serverless functions, and multi-worker backends |
 | **Remote MCP servers** | Pass `mcpServers: [{ name, url, headers?, auth?, audience?, allowTools? }]` | Third-party MCP servers or your own signed tool servers using runtime JWTs (`auth: { type: "runtime" }`) |
-| **Built-in suites** | Pass `builtins: ["files", "images", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human"]` | Ready-made workspace files, SVG rendering, Firecracker bash VMs, QuickJS codemode, sub-agents, replay workflows, web access, and human input |
+| **Built-in suites** | Pass `builtins: ["files", "images", "browser", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human", "skills", "tool_search"]` | Ready-made workspace files, SVG rendering, browser automation, Linux `bash` containers, QuickJS codemode, sub-agents, replay workflows, web access, human input, and skills |
 
 See [Tools](/camelrun/tools) for full details and schemas.
 

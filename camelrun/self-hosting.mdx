@@ -1,101 +1,117 @@
 ---
-title: 'Self-host camelRun v2 on Cloudflare Workers and camelfsd'
+title: 'Self-host camelRun v2 on Cloudflare or celld'
 sidebarTitle: 'Self-hosting'
-description: 'Run camelRun v2 yourself: Cloudflare Workers with SQLite Durable Objects plus the Go camelfsd service for CamelFS repos and Firecracker session VMs.'
+description: 'Deploy the AGPL-3.0 camelRun v2 runtime to your own Cloudflare account with Wrangler, or run it experimentally on your own machines with celld.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/self-hosting.md)
 
-camelRun v2 consists of two runtime components and requires zero Postgres or D1 databases:
+camelRun v2 is open source under **AGPL-3.0** (`v2/`, `console/`, and `shared/`; client SDKs and frontend packages are MIT, and commercial licenses are available via [camelai.com](https://camelai.com)).
 
-1. **`worker/`**: A Cloudflare Worker (`Hono` API) with three SQLite Durable Object classes (`TenantDO`, `AgentDO`, `VoiceCallDO`), an R2 bucket (`MEDIA_BUCKET`) for images and audio, and a Cloudflare Queue (`EVENTS_QUEUE`) for webhooks and channel replies.
-2. **`camelfsd/`**: A standalone Go service providing content-addressed Git-backed repositories and session VMs (`--backend=local` with SQLite + filesystem, or `--backend=aws` with 2 DynamoDB tables + S3; `--vm-driver=local` or `--vm-driver=firecracker`).
+The runtime runs natively on **Cloudflare** with zero external database servers to operate:
+
+- **Cloudflare Workers:** The API Worker (`v2/worker`, Hono `/v2/*` and `/mcp`), the QuickJS codemode Worker (`v2/codemode-sandbox`), the SVG renderer Worker (`v2/svg-renderer`), and the optional edge router/console (`v2/ingress`).
+- **SQLite Durable Objects:** `TenantDO` (keys, billing ledger, definitions, skills, agent index, repos, webhooks, channels), `AgentDO` (the `pi-durable` agent loop and per-agent SQLite state), `CamelfsLineageDO` (versioned `camelFS` commits and trees with R2 outbox), `CamelfsContainerDO` (workspace container lifecycle), `VoiceCallDO`, `SignupGuardDO`, and `CodemodeSandbox`.
+- **Cloudflare R2:** `MEDIA_BUCKET` (images, media, audio) and `CAMELFS_BUCKET` (`camelFS` immutable blobs).
+- **Cloudflare Queues:** `EVENTS_QUEUE` for async webhooks and channel replies.
+- **Cloudflare Containers:** Runs the Linux workspace container (`Node 24`, `Python 3`, `git`, `ripgrep`) backing `builtins: ["bash"]` over `/workspace`.
+- **Cloudflare Browser Rendering and Workers AI:** `BROWSER` binding (Kitesurf default, Chromium optional) for `builtins: ["browser"]`, and `AI` binding for Cloudflare Web Search through AI Gateway and decision models.
+
+## Deploy to your own Cloudflare account
+
+### 1. Prerequisites
+
+- A Cloudflare account with **Durable Objects (SQLite)**, **R2**, **Queues**, **Containers**, **Browser Rendering**, **Workers AI**, **Images**, and **Analytics Engine**.
+- **Node 22+** and **Go 1.24+** (for building and testing from the `v2/` directory of `qaml-ai/run`).
+- Model provider API keys (set per tenant via `PUT /v2/providers/:provider`, or as Worker secrets for platform keys).
+
+### 2. Customize Wrangler configs
+
+The repository includes Wrangler configs for each Worker:
+
+| Config | Role |
+| --- | --- |
+| `v2/worker/wrangler.production.jsonc` | Production API Worker (`camelrun-v2-prod`) with all bindings and the `camelFS` container image |
+| `v2/worker/wrangler.pilot.jsonc` | Smaller API Worker config without `CODEMODE_SANDBOX`, `VoiceCallDO`, or `BROWSER` |
+| `v2/codemode-sandbox/wrangler.jsonc` | `CodemodeSandbox` Worker bound via cross-script DO |
+| `v2/svg-renderer/wrangler.jsonc` | `SVG_RENDERER` Worker for `/v2/images/render` and `render_image` |
+| `v2/ingress/wrangler.jsonc` | Optional edge router, console SPA, and `/ops` |
+| `v2/worker/wrangler.jsonc` | Local development and tests |
+
+Before deploying to your own Cloudflare account, update:
+
+1. **`account_id`:** Replace or remove the hardcoded account ID so Wrangler uses your `CLOUDFLARE_ACCOUNT_ID`.
+2. **Routes and hostnames:** Replace `run.camelai.com` routes and update `TOOL_IDENTITY_ISSUER` and `VOICE_PUBLIC_URL` in `vars`.
+3. **R2 buckets and Queue:** Create the R2 buckets (`MEDIA_BUCKET`, `CAMELFS_BUCKET`) and Queue (`EVENTS_QUEUE`) in your account, or rename them in your Wrangler config.
+4. **Worker secrets:** Set `ADMIN_SECRET`, `VAULT_SECRET`, `TOOL_IDENTITY_PRIVATE_JWK`, and any platform provider keys with `wrangler secret put` or `--secrets-file` (kept outside git). Always set a real `VAULT_SECRET` in production.
+5. **Vars:** Review `DEFAULT_MODEL` (default `azure/gpt-6.1-terra`), `SIGNUP_MODE`, and `STRIPE_MODE` (leave Stripe unset unless you bill users through Stripe).
+
+Validate your config before deploying:
+
+```bash
+cd v2
+npm ci
+npm run check:config
+```
+
+### 3. Deploy with Wrangler
+
+Deploy the helper Workers first because the API Worker binds them, then deploy the API Worker (which also builds and pushes the `camelFS` Linux container image):
+
+```bash
+cd v2
+npx wrangler deploy -c codemode-sandbox/wrangler.jsonc
+npx wrangler deploy -c svg-renderer/wrangler.jsonc
+npx wrangler deploy -c worker/wrangler.production.jsonc
+```
+
+Verify `/v2/health` and bootstrap your first tenant with `X-Admin-Key`:
+
+```bash
+curl -sfS "https://<your-host>/v2/health"
+
+curl -sfS -X POST "https://<your-host>/v2/tenants" \
+  -H "X-Admin-Key: $ADMIN_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "local-admin", "initialCreditsUsd": 100}'
+```
 
 ## Local development
 
-From the `v2/` directory of the runtime repository:
+From `v2/`:
 
 ```bash
-# Typecheck, run Go camelfsd tests, and run end-to-end Miniflare + camelfsd tests
+# Run locally with Wrangler (workerd)
+npx wrangler dev -c worker/wrangler.jsonc
+
+# Run typecheck and test suites
 npm run typecheck
 npm run test:go
 npm run test:ts
 ```
 
-Start `camelfsd` locally with SQLite + local VM driver:
+## Running without Workers AI or Browser Rendering (workerd shims)
 
-```bash
-cd v2/camelfsd
-go run ./cmd/camelfsd \
-  --listen 127.0.0.1:8790 \
-  --data-dir ./data \
-  --backend local \
-  --vm-driver local \
-  --dev-token dev-camelfs-token
-```
+If you run in plain `workerd` without Cloudflare Workers AI or Browser Rendering, `v2/self-host/` wraps the API Worker with two service shims (`v2/self-host/wrangler.jsonc`):
 
-Start the Worker locally with Wrangler:
+- **`AiShim`:** Maps Cloudflare Web Search calls to direct Exa, Brave, or Parallel keys configured in `SELF_HOST_SEARCH_PROVIDERS`.
+- **`BrowserShim`:** Routes `browser` Quick Actions (`kitesurf` and `chromium`) over Chrome DevTools Protocol (`BROWSER_KITESURF_CDP_URL` and `BROWSER_CDP_URL`).
+
+Run locally or bundle for your own `workerd` config:
 
 ```bash
 cd v2
-npm exec -- wrangler dev -c worker/wrangler.jsonc
+npx wrangler dev -c self-host/wrangler.jsonc
+# or build a standalone bundle in dist/self-host/
+npm run build:self-host
 ```
 
-Verify the health endpoint and bootstrap your first tenant:
+## Experimental: self-hosting on your own machines (`workerd` + Docker or `celld`)
 
-```bash
-curl -s http://127.0.0.1:8787/v2/health
+You can run the same Cloudflare-native codebase outside Cloudflare on your own Linux machines using either plain **`workerd` + Docker** (`npm run build:self-host:workerd`) or **[celld](https://github.com/denoland/celld)** (`celld dev self-host/wrangler.celld.jsonc`). On `celld`, the v2 API runs today while container sandbox support is still in progress.
 
-curl -s -X POST http://127.0.0.1:8787/v2/tenants \
-  -H "X-Admin-Key: dev-admin-secret" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "local-dev", "initialCreditsUsd": 100}'
-```
+<Note>
+Running camelRun v2 outside Cloudflare (`workerd` + Docker or `celld`) is experimental and is not yet a packaged turnkey distribution. For production deployments today, use hosted camelRun at `https://run.camelai.com` or deploy directly to your own Cloudflare account with Wrangler.
+</Note>
 
-## Production deployment (Cloudflare Workers + Firecracker)
-
-### 1. Build the Firecracker guest init and rootfs
-
-On a Linux Firecracker host (kernel with `CONFIG_FUSE_FS` and `CONFIG_OVERLAY_FS`), build `camelfs-guest-init` and install it onto a base Linux ext4 rootfs:
-
-```bash
-cd v2/camelfsd
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/camelfs-guest-init ./cmd/camelfs-guest-init
-scripts/install-guest-init.sh /path/to/base.ext4 /tmp/camelfs-guest-init /path/to/v2-rootfs.ext4
-```
-
-When a Firecracker VM starts, `camelfsd` sends only the commit's tree metadata over virtio-vsock (`port 10000`). `camelfs-guest-init` mounts a read-only metadata-cached FUSE `lowerdir` (fetching blobs lazily over vsock `port 10001`) under a writable `overlayfs` at `/workspace`. On every `bash` command checkpoint, it walks only the `overlayfs` `upperdir` (`O(changed files)`).
-
-### 2. Run `camelfsd` with AWS storage and Firecracker jailer
-
-Create an S3 bucket and two DynamoDB tables (`camelfs-repos` and `camelfs-vms`, each with string partition/sort keys `PK` and `SK`). Run one direct Firecracker daemon per VM table under systemd (`KillMode=control-group`, `Restart=on-failure`) using a short socket path such as `/nvme/v2`:
-
-```bash
-camelfsd \
-  --listen 127.0.0.1:8790 \
-  --data-dir /nvme/v2 \
-  --backend aws \
-  --s3-bucket my-camelfs-objects \
-  --ddb-repos-table camelfs-v2-repos \
-  --ddb-vms-table camelfs-v2-vms \
-  --vm-driver firecracker \
-  --firecracker-bin /usr/local/bin/firecracker \
-  --firecracker-jailer /usr/local/bin/jailer \
-  --firecracker-kernel /nvme/v2/vmlinux \
-  --firecracker-rootfs /nvme/v2/v2-rootfs.ext4 \
-  --public-keys "k1:<base64url-ed25519-public-key>"
-```
-
-Route the Worker's `CAMELFS_URL` to the daemon over a private tunnel (such as Cloudflare Tunnel). When `camelfsd` uses the Firecracker jailer, reserve UID/GID `201000 + guestCID` on the host.
-
-### 3. Deploy the Cloudflare Worker
-
-Create the R2 bucket (`MEDIA_BUCKET`) and Cloudflare Queue (`EVENTS_QUEUE`) declared in your Wrangler config, supply secrets (`ADMIN_SECRET`, `VAULT_SECRET`, `CAMELFS_SIGNING_KEY`, `TOOL_IDENTITY_PRIVATE_JWK`, and any platform model provider keys), and deploy:
-
-```bash
-cd v2
-npm exec -- wrangler deploy --dry-run -c worker/wrangler.production.jsonc --outdir dist/production-worker
-npm exec -- wrangler deploy -c worker/wrangler.production.jsonc
-```
-
-See [Configuration](/camelrun/configuration) for every Worker binding, secret, and `camelfsd` flag.
+See [Configuration](/camelrun/configuration) for the full list of Worker bindings, secrets, and environment variables.
