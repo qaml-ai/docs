@@ -84,6 +84,8 @@ bot builder at bots.camelai.com. The product repository is
   prices. The "Plans and AI" section of `camelbot/limits.mdx` is the one place that
   states the free monthly credits and welcome credits; elsewhere say "free AI every
   month". Don't state prices here: link camelai.com/pricing#bot, which keeps them.
+  Since 2026-12-01 every plan includes your own Discord apps (1 on Free, 5 on Plus,
+  15 on Pro) and unlimited servers per bot, so never call your own app a paid feature.
 - Check capabilities and their boundaries against `src/runtime/bot-sdk.d.ts`,
   `src/discord/install.ts`, `src/discord/manage.ts` and `src/discord/host.ts` in the
   product repo. Bots can edit and delete their own messages. Permission-gated
