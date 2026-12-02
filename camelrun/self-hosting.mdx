@@ -11,9 +11,10 @@ camelRun v2 is open source under **AGPL-3.0** (`v2/`, `console/`, and `shared/`;
 The runtime runs natively on **Cloudflare** with zero external database servers to operate:
 
 - **Cloudflare Workers:** The API Worker (`v2/worker`, Hono `/v2/*` and `/mcp`), the QuickJS codemode Worker (`v2/codemode-sandbox`), the SVG renderer Worker (`v2/svg-renderer`), and the optional edge router/console (`v2/ingress`).
-- **SQLite Durable Objects:** `TenantDO` (keys, billing ledger, definitions, skills, agent index, repos, webhooks, channels), `AgentDO` (the `pi-durable` agent loop and per-agent SQLite state), `CamelfsLineageDO` (versioned `camelFS` commits and trees with R2 outbox), `CamelfsContainerDO` (workspace container lifecycle), `VoiceCallDO`, `SignupGuardDO`, and `CodemodeSandbox`.
-- **Cloudflare R2:** `MEDIA_BUCKET` (images, media, audio) and `CAMELFS_BUCKET` (`camelFS` immutable blobs).
+- **SQLite Durable Objects:** `TenantDO` (keys, billing ledger, definitions, skills, agent index, repos, webhooks, channels), `AgentDO` (the `pi-durable` agent loop and per-agent SQLite state), `ChannelDO` (native Telegram, Slack, email, and HTTP channel webhook ingestion, pairing, access control, rate limits, ordered outbox, and 14-day event logs), `CamelfsLineageDO` (versioned `camelFS` commits and trees with R2 outbox), `CamelfsContainerDO` (workspace container lifecycle), `VoiceCallDO`, `SignupGuardDO`, and `CodemodeSandbox`.
+- **Cloudflare R2:** `MEDIA_BUCKET` (images, media, audio, raw inbound email, and outbound channel files) and `CAMELFS_BUCKET` (`camelFS` immutable blobs).
 - **Cloudflare Queues:** `EVENTS_QUEUE` for async webhooks and channel replies.
+- **Cloudflare Email Routing and Email Service (optional):** Enables native `email` channels when `CHANNEL_EMAIL_DOMAIN` and the `CHANNEL_EMAIL` `send_email` binding are configured.
 - **Cloudflare Containers:** Runs the Linux workspace container (`Node 24`, `Python 3`, `git`, `ripgrep`) backing `builtins: ["bash"]` over `/workspace`.
 - **Cloudflare Browser Rendering and Workers AI:** `BROWSER` binding (Kitesurf default, Chromium optional) for `builtins: ["browser"]`, and `AI` binding for Cloudflare Web Search through AI Gateway and decision models.
 
@@ -41,10 +42,10 @@ The repository includes Wrangler configs for each Worker:
 Before deploying to your own Cloudflare account, update:
 
 1. **`account_id`:** Replace or remove the hardcoded account ID so Wrangler uses your `CLOUDFLARE_ACCOUNT_ID`.
-2. **Routes and hostnames:** Replace `run.camelai.com` routes and update `TOOL_IDENTITY_ISSUER` and `VOICE_PUBLIC_URL` in `vars`.
+2. **Routes and hostnames:** Replace `run.camelai.com` routes and update `TOOL_IDENTITY_ISSUER`, `VOICE_PUBLIC_URL`, and optionally `CHANNEL_PUBLIC_URL` (defaults to `VOICE_PUBLIC_URL`) in `vars`.
 3. **R2 buckets and Queue:** Create the R2 buckets (`MEDIA_BUCKET`, `CAMELFS_BUCKET`) and Queue (`EVENTS_QUEUE`) in your account, or rename them in your Wrangler config.
 4. **Worker secrets:** Set `ADMIN_SECRET`, `VAULT_SECRET`, `TOOL_IDENTITY_PRIVATE_JWK`, and any platform provider keys with `wrangler secret put` or `--secrets-file` (kept outside git). Always set a real `VAULT_SECRET` in production.
-5. **Vars:** Review `DEFAULT_MODEL` (default `azure/gpt-6.1-terra`), `SIGNUP_MODE`, and `STRIPE_MODE` (leave Stripe unset unless you bill users through Stripe).
+5. **Vars and optional email channels:** Review `DEFAULT_MODEL` (default `azure/gpt-6.1-terra`), `SIGNUP_MODE`, and `STRIPE_MODE` (leave Stripe unset unless you bill users through Stripe). `CHANNEL_DO` (migration tag `channels-v1`) is already bound in `wrangler.production.jsonc` for Telegram, Slack, and HTTP channels. To enable `email` channels, onboard a sending domain in Cloudflare Email Service, add `"send_email": [{ "name": "CHANNEL_EMAIL" }]` to your Wrangler config, set `CHANNEL_EMAIL_DOMAIN` in `vars`, and configure Cloudflare Email Routing on that domain to send inbound mail to the API Worker.
 
 Validate your config before deploying:
 

@@ -175,10 +175,15 @@ All JSON responses use `application/json`. Errors use the standard envelope:
 
 | Method and path | Auth | Description |
 | --- | --- | --- |
-| `POST /v2/channels` | Tenant | Create a `slack`, `email`, or `http` channel (`201`) |
+| `POST /v2/channels` | Tenant | Create a `telegram`, `slack`, `email`, or `http` channel (or legacy `slack-webhook` / `email-webhook`) (`201`) |
 | `GET /v2/channels` | Tenant | List channels (`{ channels }`) |
-| `DELETE /v2/channels/:id` | Tenant | Delete channel (`{ deleted: true }`) |
-| `POST /v2/channels/:id/inbound` | Tenant or Channel HMAC | Deliver inbound message to thread-keyed agent |
+| `GET /v2/channels/:id` | Tenant | Get a channel with `summary` (`owner`, `paired`, `pairing`, `conversations`, `uncertain`, `failed`, `pending`) |
+| `PATCH /v2/channels/:id` | Tenant | Update `name`, `definition`, `agentConfig`, `credentials`, `scope`, `keyTemplate`, `access`, `limits`, `settings.fromName`, or `status` (`active` \| `disabled`) |
+| `DELETE /v2/channels/:id` | Tenant | Delete channel (`{ deleted, disconnected?, disconnectError? }`; removes Telegram webhook or releases email address) |
+| `POST /v2/channels/:id/pair` | Tenant | Issue a new 24-hour single-use pairing code (`201 { code, expiresAt, pairUrl }`) |
+| `GET /v2/channels/:id/events` | Tenant | 14-day channel event log (`?limit=&before=`) and `undelivered` parts (never message bodies) |
+| `POST /v2/channels/:id/test` | Tenant | Run the channel's definition on a private test conversation (`{ text }`) -> `{ agentKey, agentId, runId, status, reply, ms }` |
+| `POST /v2/channels/:id/inbound` | Platform signature, Tenant, or Channel HMAC | Platform webhook URL for Telegram/Slack (`200`), or inbound HTTP message endpoint (`202` JSON or `?stream=1` SSE; legacy `POST /channels/webhook/:id` returns `202` async; email refuses HTTP) |
 | `POST /v2/transcriptions` | Tenant | Speech-to-text (multipart `file` or JSON `audioBase64`) |
 | `POST /v2/speech` | Tenant | Text-to-speech (`{ input, voice?, model?, format? }`) -> audio bytes + `X-Media-Id` |
 | `GET /v2/voices/search` | Tenant | Search voices (`?provider=elevenlabs\|openai\|grok\|gemini&q=&category=&limit=10`) |

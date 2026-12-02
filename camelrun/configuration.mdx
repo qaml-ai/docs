@@ -20,9 +20,11 @@ Configured in `v2/worker/wrangler.production.jsonc` (or your own Wrangler config
 | `CAMELFS_CONTAINER_DO` | Durable Object + Container (`CamelfsContainerDO`, SQLite) | Manages each agent's Linux container (`v2/camelfsd/Dockerfile.cf-container`, Node 24, Python 3, git, ripgrep) for `bash` execution at `/workspace` |
 | `CODEMODE_SANDBOX` | Cross-script Durable Object (`CodemodeSandbox`) | QuickJS sandbox for `builtins: ["codemode"]` (`v2/codemode-sandbox`) |
 | `VOICE_CALL_DO` | Durable Object (`VoiceCallDO`, SQLite) | Optional Durable Object for managed realtime voice calls (`/v2/voice/calls`) |
+| `CHANNEL_DO` | Durable Object (`ChannelDO`, SQLite) | Per-channel state for Telegram, Slack, email, and HTTP channels (webhook verification, 7-day deduplication, pairing, access control, rate limits, ordered outbox, and 14-day event log; migration `channels-v1`). Without it, adapter channels return `503 channels_unavailable`. |
+| `CHANNEL_EMAIL` | Email Service (`send_email`) | Optional binding (`"send_email": [{ "name": "CHANNEL_EMAIL" }]`) for outbound email channel replies via Cloudflare Email Service (requires Workers Paid and an onboarded sending domain). Without it, email channels return `503 channel_email_not_configured`. |
 | `SIGNUP_GUARD_DO` | Durable Object (`SignupGuardDO`, SQLite) | Signup invite and abuse-control state |
 | `CAMELFS_BUCKET` | R2 Bucket | Immutable `camelFS` content-addressed blob storage |
-| `MEDIA_BUCKET` | R2 Bucket | Generated images, uploaded media (`/v2/media`), transcriptions, TTS audio, and resized tool images |
+| `MEDIA_BUCKET` | R2 Bucket | Generated images, uploaded media (`/v2/media`), transcriptions, TTS audio, resized tool images, raw inbound email, and outbound channel file attachments |
 | `EVENTS_QUEUE` | Queue producer & consumer | Async webhook and channel reply delivery |
 | `BROWSER` | Cloudflare Browser Rendering | Backs `builtins: ["browser"]` (Kitesurf default, Chromium optional); replaceable via `BrowserShim` in `v2/self-host/` |
 | `AI` | Workers AI | Backs Cloudflare Web Search (`web_search`) through AI Gateway and Workers AI decision models; replaceable via `AiShim` in `v2/self-host/` |
@@ -50,7 +52,7 @@ Store secrets with `wrangler secret put` or `--secrets-file` (kept outside versi
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Optional | Stripe credentials for prepaid credit checkout (`/v2/billing/checkout`) and webhooks |
 | `STRIPE_MODE` / `STRIPE_BILLING_URL` | Optional | `"test"` or `"live"`, plus console billing return URL |
 
-### Models, search, browser, and voice
+### Models, search, browser, voice, and channels
 
 | Variable | Description |
 | --- | --- |
@@ -67,5 +69,7 @@ Store secrets with `wrangler secret put` or `--secrets-file` (kept outside versi
 | `BROWSER_DEFAULT_ENGINE` | Default `browser` engine (`"kitesurf"` by default, or `"chromium"`) |
 | `ELEVENLABS_API_KEY` | Platform ElevenLabs API key (voice search and realtime calls) |
 | `VOICE_OPENAI_BASE_URL` / `VOICE_ELEVENLABS_BASE_URL` | Optional base URL overrides for realtime voice providers |
-| `VOICE_PUBLIC_URL` | Public base URL used for ElevenLabs callback URLs |
+| `VOICE_PUBLIC_URL` | Public base URL used for ElevenLabs callback URLs (and default fallback for `CHANNEL_PUBLIC_URL`) |
 | `AGENT_VOICE_SESSIONS_PER_TENANT` | Maximum concurrent active voice calls per tenant (default `50`) |
+| `CHANNEL_EMAIL_DOMAIN` | Comma-separated mail domains that email channels receive mail on via Cloudflare Email Routing (new addresses use the first domain). Required alongside the `CHANNEL_EMAIL` binding to create email channels. |
+| `CHANNEL_PUBLIC_URL` | Optional public origin used for channel webhook URLs and Slack app manifests (defaults to `VOICE_PUBLIC_URL`, then the request origin) |

@@ -62,7 +62,7 @@ const tenant = await CamelRun.createTenant({
 | `client.runs` | `create<TOutput>({ input, model?, instructions?, outputSchema?, tools?, maxSteps? })` |
 | `client.decisions` | `decide<TChoice>({ input, choices, instructions?, model? })` |
 | `client.voice` | `createSession({ agentIdOrKey, provider, voice? })`, `invokeTool(sessionId, { name, args?, callId? })` |
-| `client.channels` | `create(config)`, `sendInbound(channelId, payload, headers?)` |
+| `client.channels` | `create(input)`, `list()`, `get(id)`, `update(id, patch)`, `delete(id)`, `pair(id)`, `events(id, opts?)`, `test(id, text)`, `http(id).send(msg)`, `http(id).stream(msg, opts?)`, `sendInbound(id, payload, headers?)` |
 | `client.webhooks` | `create({ url, events?, secret? })`, `list()`, `delete(id)` |
 | `client.media` | `transcribe(input)`, `speech(input)`, `generateImage(input)`, `getImage(id)` |
 | `client.images` | `render(svg, { files? })` -> `RenderedImage` |
