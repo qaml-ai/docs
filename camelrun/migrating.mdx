@@ -92,3 +92,7 @@ For multi-worker servers or serverless functions (where a single process should 
 | Custom `StateGraph` / durable multi-step flow | [Replay workflows](/camelrun/workflows) (`POST /v2/agents/:idOrKey/workflows` with `wf.agent`, `wf.parallel`, `wf.bash`, `wf.step`) |
 | Long-term `Store` | CamelFS repositories (`/v2/repos`) and [dreaming](/camelrun/schedules#dreaming-memory-consolidation) (`/workspace/MEMORY.md`) |
 | Time travel (`get_state_history`) | `agent.fork({ key, atSeq })` (`POST /v2/agents/:idOrKey/fork`), which forks both conversation history and the CamelFS repository |
+
+## Terraform
+
+There is no Terraform provider for OpenAI's Agents API shape. To manage camelRun agents, channels, webhooks, schedules and keys as code, use camelRun's own provider, `qaml-ai/camelrun`, against the native `/v2` API. See [Terraform](/camelrun/terraform).

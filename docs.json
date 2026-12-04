@@ -120,6 +120,7 @@
               "camelrun/definitions",
               "camelrun/v1-to-v2",
               "camelrun/migrating",
+              "camelrun/terraform",
               "camelrun/production"
             ]
           },
