@@ -1,0 +1,76 @@
+---
+title: 'Build AI agents and chatbots into camelCode apps'
+sidebarTitle: 'AI agents in your apps'
+description: 'Every AI agent or chatbot camelCode builds into your app runs on camelRun: streaming chat, tools that use your app''s data, and approvals. No API keys.'
+---
+
+Ask camelCode for an agent, a chatbot or an assistant, and it builds one into your app that runs on
+[camelRun](/camelrun/overview), camelAI's agent runtime. camelRun runs the model, keeps every conversation, streams
+replies and handles tool calls, questions and approvals. Your app keeps the product: its pages, its data, and the tools
+the agent uses. You don't add API keys or set anything up.
+
+## What you can build
+
+Describe the assistant and what it should be able to do:
+
+> Build a support assistant for my bookshop. It should look up a customer's order by its number and answer questions
+> about our returns policy.
+
+> Add an assistant to the CRM that can find a contact and draft a follow-up email, but asks me before it sends anything.
+
+> Make a research helper that searches the web and answers with sources.
+
+When the conversation is the product, camelCode starts from a chat template: a streaming chat page with suggested
+first questions, replies formatted with headings, lists, tables and code, and a step for each tool the agent uses. It
+then writes the agent's instructions and tools for your product.
+
+## What your agent can do
+
+- **Stream its replies.** Text appears as the agent writes it, and you can stop a reply at any time.
+- **Remember the conversation.** Each visitor keeps their own conversation across page loads. **New chat** starts
+  over.
+- **Use your app's data.** camelCode writes tools that the agent calls, such as looking up an order or creating a
+  ticket. They run inside your app, so the agent sees only what those tools return.
+- **Ask before it acts.** An action can require approval: the chat shows **Approve** and **Decline**, and the agent
+  waits. The agent can also ask the person a question when it needs more to go on.
+- **Search and read the web**, when you want it to.
+- **Work in the background.** Besides chat, an app can hand an agent a task, like triaging a ticket, and save a
+  structured result.
+
+## How it works
+
+When camelCode deploys your app, camelAI connects it to camelRun for you. The app talks to camelRun through that
+connection, and camelAI keeps the keys: none are stored in your app or sent to the browser.
+
+When the agent uses one of your app's tools, camelRun calls your app, and camelAI checks that the call really comes
+from your app's own agent before your app sees it. Tools work in private apps too.
+
+## Models and costs
+
+Agents use your workspace's default model. To use a specific model, ask for it ("use Claude for the assistant").
+
+Agent replies draw on your camelAI credits, the same balance as your chats, or on your organization's own provider key
+when you've [added one](/plans/model-providers). Each reply stops at a spend limit of $1 unless the app sets another,
+up to $25. When the credits run out, the chat tells visitors the assistant is unavailable, without showing your
+balance, until you [top up](/plans/overview#topping-up-credits).
+
+<Warning>
+  Anyone who can open a public app can chat with its agent, and their messages use your credits. For a public app,
+  ask camelCode to add sign-in or a limit per visitor, or
+  [make the app private](/getting-started/publishing#public-vs-private).
+</Warning>
+
+## Testing your agent
+
+The agent works on your deployed app, not in a local copy, because the camelRun connection is added when camelCode
+deploys. Open the app's live URL and chat with it, or ask camelCode to test it for you.
+
+## Not available yet
+
+Agents in apps can't run shell commands, use a browser, delegate to other agents, run workflows or schedules, or
+receive files attached to a message. camelCode builds around these limits.
+
+## Single AI calls
+
+For a single AI call that isn't a conversation, like summarizing a document or tagging a ticket, camelCode uses your
+app's built-in AI binding instead. Ask for the feature and camelCode picks the right one.

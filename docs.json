@@ -46,6 +46,7 @@
           {
             "group": "Features",
             "pages": [
+              "features/ai-agents",
               "features/cron-jobs",
               "features/email-and-slack"
             ]
