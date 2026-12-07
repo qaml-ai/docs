@@ -276,6 +276,10 @@
       {
         "label": "Support",
         "href": "mailto:support@camelai.com"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/qaml-ai/docs"
       }
     ],
     "primary": {
@@ -286,7 +290,8 @@
   },
   "footer": {
     "socials": {
-      "Discord": "https://discord.gg/7aMc7s9V3h"
+      "Discord": "https://discord.gg/7aMc7s9V3h",
+      "GitHub": "https://github.com/qaml-ai/docs"
     }
   }
 }
