@@ -101,7 +101,7 @@ When you want an agent to call tools that run inside your own process (keeping y
   </Step>
 
   <Step title="Create and run an agent with a local tool">
-    Save this as `quickstart.mts`:
+    Save this as `quickstart.mts`. The weather tool returns sample data in a text content block so the agent can read it when it calls the tool directly or through code mode:
 
     ```ts quickstart.mts
     import { CamelRun, CamelRunError, defineTool } from "@camelai/run";
@@ -113,7 +113,7 @@ When you want an agent to call tools that run inside your own process (keeping y
 
     const weather = defineTool({
       name: "weather",
-      description: "Get today's weather for a city",
+      description: "Get a sample weather forecast for a city",
       parameters: {
         type: "object",
         properties: {
@@ -122,9 +122,9 @@ When you want an agent to call tools that run inside your own process (keeping y
         required: ["city"],
       },
       execute: ({ city }: { city: string }) => ({
-        city,
-        forecast: "sunny",
-        highC: 24,
+        content: [
+          { type: "text", text: `Sample forecast for ${city}: sunny, high of 24°C.` },
+        ],
       }),
     });
 
@@ -135,7 +135,7 @@ When you want an agent to call tools that run inside your own process (keeping y
         tools: [weather],
       });
 
-      const run = await agent.run("Should I bring an umbrella in Lisbon today?");
+      const run = await agent.run("Call the weather tool for Lisbon and report its forecast and high temperature.");
       console.log(run.text);
     } catch (err) {
       if (err instanceof CamelRunError) {
@@ -152,6 +152,8 @@ When you want an agent to call tools that run inside your own process (keeping y
     ```bash
     npx tsx quickstart.mts
     ```
+
+    The answer should use the tool's sample forecast for Lisbon: sunny, with a high of 24°C.
   </Step>
 
   <Step title="Stream events live">
