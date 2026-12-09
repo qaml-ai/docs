@@ -1,7 +1,7 @@
 ---
 title: 'camelRun v2 pricing, billing, and spend limits'
 sidebarTitle: 'Pricing and billing'
-description: 'How camelRun v2 prices active agent time ($0.05/hr), Linux containers ($0.18/hr), model tokens, starter credits, and spendLimitUsd caps.'
+description: 'How camelRun v2 prices active agent time ($0.05/hr), Linux containers (from $0.074/hr), model tokens, starter credits, and spendLimitUsd caps.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/pricing.md)
@@ -16,13 +16,26 @@ Every run settles usage against your tenant ledger (`GET /v2/billing`) and daily
 | --- | --- | --- |
 | **Active agent time (`agentMs`)** | **`$0.05` per active agent-hour** (about `$0.0000139/sec`) | Billed per second (metered to the millisecond) while a run is actively `running`. Applies on BYOK runs too. |
 | **Idle, queued, parked, and approval-waiting agents** | **`$0`** | Idle agents, queued prompts, runs waiting on human input (`input_required`), and runs parked on a signal (`delegate`/`wait_agent`, WebSocket tool calls, async webhook callbacks) are not billed. |
-| **Active Linux container execution (`bash`, `vmMs`)** | **`$0.00005/sec` (`$0.18/hr`)** | Metered per second of active command execution (`billableMs`) in the Linux container (Node 24, Python 3, git, ripgrep). **Container pre-warming is free.** |
+| **Active Linux container execution (`bash`, `vmMs`)** | **About `$0.129/hr` at the default size** | Billed for active command execution, metered to the millisecond. See [Linux container rates](#linux-container-rates) for each size. Idle time and pre-warming are free. |
 | **Storage (`camelFS` repos & history)** | **`$0` right now** | Versioned `camelFS` repositories and conversation history are currently unmetered. |
 | **Model tokens (BYOK)** | **`$0` from camelRun** | Configure your own provider key (`PUT /v2/providers/:provider` or key scopes) and your provider bills you directly. Active agent time and container execution still apply. |
 | **Model tokens (platform keys)** | **Pass-through at provider price** | No markup on direct providers. On OpenRouter, camelRun enforces **Zero Data Retention** (`data_collection: "deny"`) on every request. |
 | **Web search (`web_search`)** | **`$0.00025` to `$0.007`/search** | Cloudflare Web Search with Ceramic (default) `$0.00025`, Cloudflare with Exa `$0.007`, Cloudflare with Linkup `$0.005`, direct Exa `$0.007`, Brave `$0.005`, Parallel `$0.001`. `$0` on your own Exa, Brave, or Parallel key. |
 | **Browser (`browser`)** | **`$0` (Kitesurf) / `$0.09`/browser-hr (Chromium)** | Kitesurf (default engine) is `$0` while in beta. Chromium bills by reported browser time. `$0` on your own CDP browser endpoint. |
 | **Media and voice** | **Pass-through** | Image generation (`POST /v2/images`, OpenAI `gpt-image-2.5-flare` at `$5`/1M text in, `$8`/1M image in, `$30`/1M image out), transcription (`POST /v2/transcriptions`, `$0.006`/min on `whisper-1`), speech (`POST /v2/speech`, `$15`/1M chars on `gpt-4o-mini-tts` and `tts-1`, `$30`/1M on `tts-1-hd`), and realtime voice calls (`POST /v2/voice/calls`, metered by audio/token usage). SVG rendering (`POST /v2/images/render`) is `$0`. |
+
+## Linux container rates
+
+Linux container execution is billed at the rate for the instance size that ran the command. Hourly figures are rounded for comparison; billing uses the per-second rate.
+
+| Instance size | Per active second | Per active hour (approx.) |
+| --- | ---: | ---: |
+| `standard-1` | `$0.00002056` | `$0.074` |
+| `standard-2` (default) | `$0.00003584` | `$0.129` |
+| `standard-3` | `$0.00006112` | `$0.220` |
+| `standard-4` | `$0.0001114` | `$0.401` |
+
+Run usage reports include `vmMs` (active command time), `vmUsd` (container charge), and `vmMsByInstanceType` (active time by size).
 
 ## Starter trial credit and adding credit
 
@@ -52,7 +65,7 @@ Per 1 million tokens when using platform keys (`GET /v2/models` returns the full
 | `gemini/gemini-2.5-pro` | $1.25 ($2.50 above 200K input tokens) | $10.00 ($15.00 above 200K input tokens) |
 | `gemini/gemini-2.5-flash` | $0.30 | $2.50 |
 
-When you configure your own provider API key (`PUT /v2/providers/:provider` or a key scope), model tokens cost `$0` from camelRun and are billed directly by your provider. BYOK runs still settle active agent time (`$0.05/hr`) and container execution (`$0.00005/sec`), drawing from `infraCreditUsd` first before touching `balanceUsd`.
+When you configure your own provider API key (`PUT /v2/providers/:provider` or a key scope), model tokens cost `$0` from camelRun and are billed directly by your provider. BYOK runs still settle active agent time (`$0.05/hr`) and [container execution](#linux-container-rates), drawing from `infraCreditUsd` first before touching `balanceUsd`.
 
 ## Checking balance and usage
 
