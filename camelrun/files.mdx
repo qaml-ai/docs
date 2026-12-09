@@ -134,5 +134,5 @@ Enabling the `bash` built-in suite gives the agent a persistent Linux container 
 - **Free pre-warming**: camelRun starts warming the workspace container at run start for `bash` agents at no charge.
 - **Lazy FUSE + OverlayFS**: The container boots with a read-only FUSE lowerdir that lazily fetches immutable blobs from `camelFS` under a writable `overlayfs` at `/workspace`.
 - **Atomic post-command commits**: After every `bash` command finishes, `camelFS` scans only changed files in the overlay upperdir and commits them atomically back to the branch. Changed paths are reported in `run.filesChanged`.
-- **Metered execution**: Active command execution time is recorded in `run.usage.vmMs` and billed at `$0.00005/sec` (`$0.18/hr`). Idle container time and pre-warming are `$0`.
+- **Metered execution**: Active command execution time is recorded in `run.usage.vmMs` and billed at the [rate for the container size](/camelrun/pricing#linux-container-rates). The default `standard-2` costs about `$0.129/hr` of active command time. Idle container time and pre-warming are `$0`.
 - **Seamless coexistence**: File tools (`write_file`, `edit_file`, `delete_file`) and `bash` share the same agent lease so they never conflict during a turn.
