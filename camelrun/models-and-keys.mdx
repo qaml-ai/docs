@@ -32,7 +32,7 @@ Query parameters:
 | `camelrun/strong` | `openrouter/google/gemini-4-carbon` |
 | `muse-ember` | `openrouter/meta/muse-ember` |
 
-On OpenRouter, camelRun enforces **Zero Data Retention** (`provider.data_collection: "deny"`) on every request.
+OpenRouter’s `provider.data_collection: "deny"` filter is separate from its [Zero Data Retention (ZDR) setting](https://openrouter.ai/docs/guides/features/zdr). If your workload requires ZDR, verify that the OpenRouter route you use enforces it.
 
 ## Bring your own provider keys (`/v2/providers`)
 
