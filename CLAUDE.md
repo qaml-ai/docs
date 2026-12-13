@@ -63,6 +63,11 @@ internals, how platform keys are routed).
 - When the runtime ships features, compare each page against its runtime source
   (`git -C ~/agent-runtime log origin/main -- docs src packages`), and add a page for a
   new runtime guide.
+- `overview.mdx` embeds camelRun's film (Cloudflare Stream
+  `80dd69dfe060dfa69e90f0046b98805a`, 2:01, captions burned in) in a `Frame`, the same
+  film as the sales site (`app/lib/camelrun-film.ts`). Its music is "Divider" by Chris
+  Zabriskie under CC BY 4.0, so keep the credit in the frame's caption; if the film is
+  replaced, update the credit to match its music.
 
 ## camelBot documentation
 
