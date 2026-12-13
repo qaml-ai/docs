@@ -8,6 +8,19 @@ description: 'camelRun v2 hosts durable keyed AI agents on Cloudflare Durable Ob
 
 camelRun v2 is camelAI's durable AI agent runtime served at `https://run.camelai.com/v2`. You define an agent by key, give it instructions, built-in suites, MCP servers, HTTP webhook tools, or local tools served over a hibernatable WebSocket. camelRun runs the model loop, stores conversation history and Git-backed workspace files in `camelFS`, compacts long contexts, executes `bash` inside persistent Linux containers (Node 24, Python 3, git, ripgrep), and wakes agents on schedules or inbound channels.
 
+<Frame caption={<>Music: “Divider” by <a href="https://chriszabriskie.com" target="_blank" rel="noopener noreferrer">Chris Zabriskie</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer license">CC BY 4.0</a>. Edited for this film.</>}>
+  <div style={{ position: 'relative', paddingTop: '56.25%' }}>
+    <iframe
+      src="https://customer-8di4ooto5tznarrf.cloudflarestream.com/80dd69dfe060dfa69e90f0046b98805a/iframe?poster=https%3A%2F%2Fcustomer-8di4ooto5tznarrf.cloudflarestream.com%2F80dd69dfe060dfa69e90f0046b98805a%2Fthumbnails%2Fthumbnail.jpg%3Ftime%3D%26height%3D600"
+      title="camelRun in two minutes (film, 2:01)"
+      loading="lazy"
+      style={{ border: 'none', position: 'absolute', top: 0, left: 0, height: '100%', width: '100%' }}
+      allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
+      allowFullScreen
+    ></iframe>
+  </div>
+</Frame>
+
 <Note>
 **Upgrading from camelRun v1?** `/v1/*` and `/clients/*` were retired on 2026-11-21 and return `410 V1_OPERATION_RETIRED`. camelRun v2 replaces `/v1/*` with `/v2/*`, replaces mutable volumes and mounts with `camelFS` git-backed repositories (`/v2/repos`), serves per-agent MCP at `/v2/agents/:idOrKey/mcp`, and moves end-user credit enforcement to your application with `spendLimitUsd`. See [Migrating from v1 to v2](/camelrun/v1-to-v2).
 </Note>
