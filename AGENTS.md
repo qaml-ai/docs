@@ -152,6 +152,22 @@ with `Accept: text/markdown`) sends the same URL in a `Link: <...>; rel="canonic
 header. Keep `url` in `docs.json` at `https://camelai.com`, also on previews, so a
 preview never names itself canonical.
 
+## Fonts
+
+The docs set text in Figtree and code in Geist Mono, self-hosted in `fonts/` since
+December 2026. The site's Content-Security-Policy allows styles and fonts only from
+camelai.com, so the renderer's default Google Fonts link was blocked and every page fell
+back to system fonts. `"source": "none"` under `fonts` in `docs.json` turns that link
+off; the families there still set `--docs-font-sans` and `--docs-font-mono`. The
+`@font-face` rules at the end of `theme.css` load the woff2 files from `/docs/fonts/`.
+They are Google Fonts' own subsets (Figtree v9, Geist Mono v6, weights 400 to 700),
+under the SIL Open Font License (`fonts/OFL-*.txt`). Don't add Google's font hosts to
+the CSP. To update them or widen the weights, fetch
+`https://fonts.googleapis.com/css2?family=Figtree:wght@400..700&family=Geist+Mono:wght@400..700&display=swap`
+with a browser User-Agent, save each woff2 it lists in `fonts/` as
+`<family>-<subset>.woff2`, and copy its `unicode-range` and `font-weight` into
+`theme.css`.
+
 ## Page titles
 
 A page's `title` is its H1, its `<title>` (with ` | camelAI Documentation` after

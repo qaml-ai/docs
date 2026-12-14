@@ -5,7 +5,8 @@
   "url": "https://camelai.com",
   "fonts": {
     "family": "Figtree",
-    "mono": "Geist Mono"
+    "mono": "Geist Mono",
+    "source": "none"
   },
   "favicon": "/favicon.svg",
   "navigation": {
