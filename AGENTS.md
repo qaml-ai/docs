@@ -168,6 +168,30 @@ with a browser User-Agent, save each woff2 it lists in `fonts/` as
 `<family>-<subset>.woff2`, and copy its `unicode-range` and `font-weight` into
 `theme.css`.
 
+## Analytics
+
+On camelai.com, Cloudflare adds the site's analytics to every docs page (the docs repo
+has none of its own): the Google tag (GA4 `G-F0EMHR80LE`) through Google tag gateway,
+which serves it from `/gtm1231osdifuwer/` and puts three scripts at the top of `<head>`,
+and Cloudflare Web Analytics, whose script goes at the end of `<body>`. Neither runs on
+`*.workers.dev` previews or in local dev. Two patches in
+`scripts/prepare-open-mdx-docs.mjs` (December 2026) make the docs work with them:
+
+- **CSP.** The Worker's CSP allows the gateway's path, `www.googletagmanager.com` and
+  `static.cloudflareinsights.com` in `script-src`, and Google Analytics' hosts in
+  `connect-src` (Google's and Cloudflare's CSP guides). It names the gateway's path
+  rather than `'self'`, which would admit every script on camelai.com. If the gateway's
+  measurement path changes in Cloudflare, change it in the patch.
+- **Hydration.** React matches the elements it renders in `<head>` that aren't
+  metadata against the nodes there in order, and stops at the first text node, so
+  Cloudflare's scripts made every page fail to hydrate (React error #418) and render
+  again in the browser. The theme script and `<Links />` (the stylesheets) therefore
+  render at the start of `<body>`. Keep `<head>` to `<Meta />` and the metadata React
+  places itself, and don't add an inline `<script>` or a stylesheet link there.
+
+To check after a deploy, open a docs page on camelai.com: the console should show no
+CSP errors and no React error #418, and `window.gtag` should be a function.
+
 ## Page titles
 
 A page's `title` is its H1, its `<title>` (with ` | camelAI Documentation` after

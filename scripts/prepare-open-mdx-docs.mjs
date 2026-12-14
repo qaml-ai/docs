@@ -83,6 +83,37 @@ const edits = [
 		patched:
 			'\t\tprev: prev ? { slug: prev, title: navTitle(prev) } : undefined,\n\t\tnext: next ? { slug: next, title: navTitle(next) } : undefined,',
 	},
+	// Hydration. On camelai.com, Cloudflare's Google tag gateway puts three
+	// scripts, with whitespace between them, at the top of every page's <head>.
+	// React matches the elements it renders in <head> that aren't metadata (here
+	// the inline theme script and the stylesheet links from <Links />) against
+	// the nodes there in order, and stops at the first text node, so every page
+	// failed to hydrate (React error #418) and was rendered again in the browser.
+	// Both move to the start of <body>, where Cloudflare adds nothing (its Web
+	// Analytics script goes at the end, after React's own). They still load
+	// before any content, so the theme and styles apply before the first paint.
+	// <Meta /> stays in <head>: React places titles, metas and links like those
+	// itself. See "Analytics" in CLAUDE.md.
+	{
+		file: 'app/root.tsx',
+		original:
+			'\t\t\t\t<script dangerouslySetInnerHTML={{ __html: themeInitScript }} />\n\t\t\t\t<Meta />\n\t\t\t\t<Links />\n\t\t\t</head>\n\t\t\t<body suppressHydrationWarning>\n\t\t\t\t{children}\n',
+		patched:
+			'\t\t\t\t<Meta />\n\t\t\t</head>\n\t\t\t<body suppressHydrationWarning>\n\t\t\t\t<script dangerouslySetInnerHTML={{ __html: themeInitScript }} />\n\t\t\t\t<Links />\n\t\t\t\t{children}\n',
+	},
+	// Analytics. Let the scripts Cloudflare adds on camelai.com run: the Google
+	// tag, served through Google tag gateway at /gtm1231osdifuwer/ (the gateway's
+	// measurement path; update it here if that changes), and Web Analytics. Hosts
+	// from Google's CSP guide for the Google tag and Cloudflare's for Web
+	// Analytics. Only the gateway's path, not 'self', which would admit every
+	// script on camelai.com. See "Analytics" in CLAUDE.md.
+	{
+		file: 'workers/app.ts',
+		original:
+			"\t// Do NOT use script-src 'self' — camelai.com hosts a first-party GTM\n\t// gateway at /gtm* that would still match and break React hydration.\n\tconst scriptRoots = [`${origin}/docs/`, `${origin}/docs/assets/`];\n\treturn [\n\t\t\"default-src 'self'\",\n\t\t`script-src 'unsafe-inline' 'unsafe-eval' ${scriptRoots.join(' ')}`,\n\t\t\"style-src 'self' 'unsafe-inline'\",\n\t\t\"img-src 'self' data: blob: https:\",\n\t\t\"font-src 'self' data:\",\n\t\t\"connect-src 'self'\",\n",
+		patched:
+			"\t// Not script-src 'self', which would admit every script on camelai.com:\n\t// the docs' own, plus the analytics Cloudflare adds (the Google tag through\n\t// Google tag gateway at /gtm1231osdifuwer/, and Web Analytics).\n\tconst scriptRoots = [`${origin}/docs/`, `${origin}/docs/assets/`, `${origin}/gtm1231osdifuwer/`];\n\tconst analyticsScripts = 'https://www.googletagmanager.com https://static.cloudflareinsights.com';\n\tconst analyticsConnect =\n\t\t'https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com https://*.g.doubleclick.net https://cloudflareinsights.com';\n\treturn [\n\t\t\"default-src 'self'\",\n\t\t`script-src 'unsafe-inline' 'unsafe-eval' ${scriptRoots.join(' ')} ${analyticsScripts}`,\n\t\t\"style-src 'self' 'unsafe-inline'\",\n\t\t\"img-src 'self' data: blob: https:\",\n\t\t\"font-src 'self' data:\",\n\t\t`connect-src 'self' ${analyticsConnect}`,\n",
+	},
 ];
 
 let changed = 0;
@@ -113,6 +144,6 @@ for (const edit of edits) {
 
 console.log(
 	changed === 0
-		? 'open-mdx-docs patches (preview compatibility, redirects, canonical URLs, sidebar titles) already applied.'
-		: `Applied ${changed} open-mdx-docs patches (preview compatibility, redirects, canonical URLs, sidebar titles).`,
+		? 'open-mdx-docs patches (preview compatibility, redirects, canonical URLs, sidebar titles, analytics, hydration) already applied.'
+		: `Applied ${changed} open-mdx-docs patches (preview compatibility, redirects, canonical URLs, sidebar titles, analytics, hydration).`,
 );
