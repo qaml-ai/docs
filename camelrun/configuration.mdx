@@ -47,7 +47,8 @@ Store secrets with `wrangler secret put` or `--secrets-file` (kept outside versi
 | `CAMELFS_BACKEND` | Production | Set to `"cloudflare"` to use native `CamelfsLineageDO`, `CamelfsContainerDO`, and `CAMELFS_BUCKET` |
 | `CAMELFS_CONTAINER_INSTANCE` | Production | Cloudflare Container instance type (production uses `"standard-1"`) |
 | `CAMELFS_VM_PREWARM` | Optional | Set to `"off"` to disable free container pre-warming at run start for `bash` agents |
-| `CAMELFS_VM_IDLE_TIMEOUT_S` | Optional | Idle seconds before a workspace container is reaped (default `60`) |
+| `CAMELFS_VM_IDLE_TIMEOUT_S` | Optional | Base idle time after the last command, used by default for new and unfunded accounts (60 seconds) |
+| `CAMELFS_VM_ACTIVE_IDLE_TIMEOUT_S` | Optional | Default for funded, staff and operator accounts (300 seconds). On any account, `sandbox.idleTimeoutSeconds` overrides the account default (60–540 seconds at the default size, less at larger sizes). |
 | `SIGNUP_MODE` | Optional | Self-serve signup mode: `"open"` (default), `"oauth_only"`, or `"invite"` |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Optional | Stripe credentials for prepaid credit checkout (`/v2/billing/checkout`) and webhooks |
 | `STRIPE_MODE` / `STRIPE_BILLING_URL` | Optional | `"test"` or `"live"`, plus console billing return URL |

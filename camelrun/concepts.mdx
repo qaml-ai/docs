@@ -27,7 +27,7 @@ const agent = await client.agents.upsert("user-123", {
 - `PUT /v2/agents/:key` creates the agent on first call (`201`) and updates its configuration on subsequent calls (`200`), preserving conversation history.
 - You can pass `prompt` directly in `PUT /v2/agents/:key` to create or update the agent and kick off its first run in a single HTTP round-trip.
 - Each agent receives a scoped `agentToken` (`agt_tok_<tenantId>.<agentId>.<secret>`). That token can run, stream, read history, and answer non-signed inputs on that single agent, and returns `403` on deletion or config changes.
-- `idleTtlSeconds` controls automatic expiration after inactivity.
+- camelRun accepts and stores `idleTtlSeconds` for v1 compatibility. It has no effect in v2. Idle agents never expire. camelRun keeps the agent and its committed `/workspace` files regardless of inactivity. Pending human inputs expire after 14 days by default.
 - Deleting an agent (`DELETE /v2/agents/:idOrKey`) cancels in-flight work, destroys its Durable Object state, and frees the key.
 
 ## `camelFS` repositories and Linux containers
