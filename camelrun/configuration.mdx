@@ -62,7 +62,7 @@ Store secrets with `wrangler secret put` or `--secrets-file` (kept outside versi
 | `OPENAI_API_KEY` | Platform OpenAI API key (models, transcription, speech, images, moderation, realtime voice) |
 | `ANTHROPIC_API_KEY` | Platform Anthropic API key |
 | `GEMINI_API_KEY` | Platform Google Gemini API key |
-| `OPENROUTER_API_KEY` | Platform OpenRouter API key (all requests enforce Zero Data Retention) |
+| `OPENROUTER_API_KEY` | Platform OpenRouter API key. camelRun requests `provider.data_collection: "deny"`; this is separate from [OpenRouter Zero Data Retention](https://openrouter.ai/docs/guides/features/zdr). |
 | `WEB_SEARCH_DEFAULT_PROVIDER` | Default `web_search` provider (`cloudflare-ceramic` by default; can be `exa`, `brave`, `parallel`, `cloudflare-exa`, or `cloudflare-linkup`) |
 | `CF_AI_GATEWAY_ID` | AI Gateway ID used for Cloudflare Web Search (defaults to `"default"`) |
 | `EXA_API_KEY` / `BRAVE_SEARCH_API_KEY` / `PARALLEL_API_KEY` | Platform keys for direct `web_search` providers |
