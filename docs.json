@@ -138,7 +138,8 @@
             "group": "Users and spend",
             "pages": [
               "camelrun/multi-user",
-              "camelrun/observability"
+              "camelrun/observability",
+              "camelrun/export"
             ]
           },
           {
@@ -146,6 +147,7 @@
             "pages": [
               "camelrun/authentication",
               "camelrun/api",
+              "camelrun/mcp-server",
               "camelrun/events",
               "camelrun/errors",
               "camelrun/limits",
