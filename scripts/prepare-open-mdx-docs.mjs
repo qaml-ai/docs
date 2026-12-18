@@ -30,6 +30,16 @@ const edits = [
 		patched:
 			"\tasync fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {\n\t\tconst url = new URL(request.url);\n\t\tif (url.pathname === '/docs/stream' || url.pathname.startsWith('/docs/stream/')) {\n\t\t\treturn Response.redirect('https://camelai.com/stream', 301);\n\t\t}\n",
 	},
+	{
+		// Renamed camelRun pages (v3 names). Each old slug goes permanently (301) to
+		// its new slug, keeping a trailing slash, a `.md`/`.mdx` twin suffix and the
+		// query string. See "Redirects" in CLAUDE.md.
+		file: 'workers/app.ts',
+		original:
+			"\t\t\treturn Response.redirect('https://camelai.com/stream', 301);\n\t\t}\n",
+		patched:
+			"\t\t\treturn Response.redirect('https://camelai.com/stream', 301);\n\t\t}\n\t\tconst renamed = url.pathname.match(/^\\/docs\\/camelrun\\/(definitions)(\\/|\\.mdx?)?$/);\n\t\tif (renamed) {\n\t\t\tconst renamedSlugs: Record<string, string> = { definitions: 'agents' };\n\t\t\treturn new Response(null, { status: 301, headers: { Location: `/docs/camelrun/${renamedSlugs[renamed[1]]}${renamed[2] ?? ''}${url.search}` } });\n\t\t}\n",
+	},
 	// Canonical URLs. Every page names its own URL, without a trailing slash, as
 	// `<link rel="canonical">`, from docs.json's `url` (https://camelai.com) and
 	// the base path, the same URL the sitemap lists. The page's Markdown twin
