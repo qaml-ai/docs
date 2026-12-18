@@ -1,0 +1,95 @@
+---
+title: 'Export camelRun traces with OpenTelemetry (OTLP/HTTP)'
+sidebarTitle: 'OpenTelemetry export'
+description: 'Export camelRun agent traces to an OTLP/HTTP JSON collector via /v2/otel, Hosted MCP, or @camelai/run, with per-agent overrides and retry status.'
+---
+
+[View as Markdown](https://camelai.com/docs/camelrun/export.md)
+
+Send camelRun agent runs to an OpenTelemetry (OTLP/HTTP) collector as JSON. Export is off until you configure a destination.
+
+Managing destinations requires an account API key with `admin` scope. OAuth sessions and agent tokens cannot manage destinations. For built-in balance, usage, run history, and webhook monitoring, see [Usage and observability](/camelrun/observability).
+
+## Connect a collector
+
+Set `OTEL_ENDPOINT` to your public HTTPS collector URL. If your collector requires a bearer token, keep `OTEL_TOKEN` in the environment. With a `@camelai/run` TypeScript SDK client named `client`:
+
+```ts
+await client.otel.set({
+  endpoint: process.env.OTEL_ENDPOINT!,
+  headers: { Authorization: `Bearer ${process.env.OTEL_TOKEN}` },
+});
+const result = await client.otel.test();
+console.log(result.test, result.status);
+```
+
+A test sends one `camelrun.test` span immediately. Look for `test.ok` in the response and service `camelrun` in your collector. On failure, check `test.error`. Test sends are single attempts.
+
+How camelRun handles endpoints and headers:
+
+- camelRun appends `/v1/traces` to the URL path unless it already ends that way. Redirects are disabled.
+- Use `headers` for authentication, or omit `headers` if none are needed. Use unique header names ignoring case.
+- The `endpoint` is visible on reads. Header values are encrypted at rest and appear as `***` on every read and write response.
+- A `PUT` replaces **all** headers, so supply the actual values again. Sending `***` back is rejected.
+- camelRun sets the JSON content type and controls HTTP framing.
+
+## Manage destinations
+
+| REST | Hosted MCP | TypeScript SDK |
+| --- | --- | --- |
+| `GET /v2/otel` | `get_otel_export` | `client.otel.get()` |
+| `PUT /v2/otel` | `set_otel_export` | `client.otel.set({ endpoint, headers })` |
+| `POST /v2/otel/test` | `test_otel_export` | `client.otel.test()` |
+| `DELETE /v2/otel` | `delete_otel_export` | `client.otel.delete()` |
+
+The `PUT` body is `{ "endpoint": "https://collector.example.com/otlp", "headers": {} }`. Omit the body for `GET`, `POST /v2/otel/test`, and `DELETE`.
+
+On the [Hosted MCP server](/camelrun/mcp-server), the write and test tools (`set_otel_export`, `test_otel_export`, `delete_otel_export`) require `confirm: true`.
+
+### Per-agent overrides
+
+To configure or inspect export for one agent, append `?agentId=<id>` to any REST route, pass `agentId` to any MCP tool, or pass the ID as the last SDK argument. Use the agent's ID (`agt_...`) here.
+
+- An override replaces the entire account destination for that agent.
+- A read or test addresses exactly the selected scope.
+- If an agent read shows `configured: false`, its runs inherit the account destination.
+- Deleting the override restores inheritance from the account destination.
+- Deleting the account destination leaves explicit per-agent overrides in place.
+
+## What the collector receives
+
+Every completed, failed, or cancelled agent execution produces a trace. Batched followers share their leader's execution.
+
+Configure export before starting a run so camelRun records individual call details. The destination is selected when the terminal report arrives. A new destination excludes runs that started before it was configured, including delayed reports.
+
+Each trace includes the account, agent, and run IDs, plus `actor` when supplied. Use an opaque `actor` ID if your collector should not receive names. Prompts, answers, tool arguments, results, and raw error messages are excluded.
+
+- **`invoke_agent` (root span):** Carries `camelrun.run.status`, recorded run cost (`camelrun.cost.usd`), and retry counts and limit reason when available.
+- **`chat` (child span):** Carries the provider, request and response models, input and output tokens, cache reads, reasoning tokens when recorded, and the model call's recorded cost.
+- **`execute_tool` (child span):** Identifies the tool and call ID. Failures have span status `ERROR` and `error.type`.
+
+Timestamps are nanosecond strings; subtract the start from the end for duration.
+
+<Note>
+`camelrun.cost.usd` on the root `invoke_agent` span comes from the run's `usage.costUsd` and can include charges besides model calls. Adding root and `chat` child costs together double-counts model usage. See [Usage and observability](/camelrun/observability) for billing and usage reporting.
+</Note>
+
+## Delivery status
+
+Runs finish independently of collector delivery.
+
+- **Queue:** A durable queue holds up to 1,024 traces per account across all destinations. If full, it drops new traces.
+- **Timeouts and retries:** Each collector request times out after 5 seconds. Transient failures retry up to 8 attempts in total, with delays starting at 1 second and doubling. Repeated deliveries use the same trace and span IDs. Permanent HTTP failures and partial rejections end delivery.
+- **Cancellation:** Replacing or deleting a destination cancels its queued work. Deleting an agent also cancels pending exports for that agent. Requests already sent can still arrive.
+
+Every response includes `status` for that destination:
+
+| Field | Description |
+| --- | --- |
+| `pending` | Queued traces, including deliveries in flight |
+| `failed` | Failed delivery attempts, including tests |
+| `dropped` | Abandoned traces, including queued traces cancelled by replacement |
+| `lastError` | Most recent sanitized failure, kept after recovery (`null` before the first failure; resets on replacement) |
+| `lastSuccessAt` | Most recent successful delivery in Unix milliseconds (`null` before the first success; resets on replacement) |
+
+Deleting a destination clears its counters.
