@@ -1,16 +1,18 @@
 ---
-title: 'Stateless runs and decisions in camelRun v2'
+title: 'Stateless runs and decisions in camelRun'
 sidebarTitle: 'Stateless runs and decisions'
-description: 'Run one-shot prompts at POST /v2/runs and classify inputs into calibrated choices at POST /v2/decisions without creating an agent.'
+description: 'Run one-shot prompts at POST /v3/runs and classify inputs into calibrated choices at POST /v2/decisions without creating a session.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/stateless-runs.md)
 
-Use stateless endpoints when you want a single answer without persisting an agent, conversation history, or repository.
+Use stateless endpoints when you want a single answer without persisting a session, conversation history, or repository.
 
-## One-shot stateless runs (`POST /v2/runs`)
+## One-shot stateless runs (`POST /v3/runs`)
 
-`POST /v2/runs` runs a model loop (up to `maxSteps`, default `10`, maximum `25`), optionally calling HTTP webhook tools and validating `outputSchema`, then settles usage to your tenant and returns a `RunRecord` with `agentId: null`.
+`POST /v3/runs` (or the hosted `/v3/mcp` tool `run_stateless`) runs a model loop (up to `maxSteps`, default `10`, maximum `25`), optionally calling HTTP webhook tools and validating `outputSchema`, then settles usage to your tenant and returns a run with `sessionId: null`. It creates no session.
+
+The TypeScript SDK (`@camelai/run` 2.x) calls `POST /v2/runs` under the hood:
 
 ```ts
 const run = await client.runs.create<{ sentiment: string; topics: string[] }>({
@@ -34,13 +36,13 @@ console.log(run.usage);
 ### Over REST
 
 ```bash
-curl -s -X POST "https://run.camelai.com/v2/runs" \
+curl -s -X POST "https://run.camelai.com/v3/runs" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "openrouter/meta/muse-ember",
     "instructions": "Summarize in one sentence.",
-    "input": "camelRun v2 runs durable agents on Durable Objects with CamelFS Git-backed repos."
+    "input": "camelRun runs durable sessions with CamelFS Git-backed repos."
   }'
 ```
 
@@ -53,25 +55,27 @@ curl -s -X POST "https://run.camelai.com/v2/runs" \
 | `instructions` | `string` | No | System instructions |
 | `outputSchema` | `object \| null` | No | JSON Schema for `output` (invalid JSON returns `422 output_schema_invalid`) |
 | `tools` | `CustomToolSpec[]` | No | HTTP webhook tools (each tool must provide a `url`; local WebSocket tools are not used in stateless runs) |
-| `maxSteps` | `number` | No | Maximum model/tool steps, clamped to `1..25` (default `10`) |
+| `maxSteps` | `number` | No | Maximum model and tool steps, clamped to `1..25` (default `10`) |
 
 ### Response shape
 
 ```json
 {
   "id": "run_...",
+  "sessionId": null,
+  "agent": null,
   "agentId": null,
+  "agentName": null,
   "status": "completed",
   "text": "...",
   "output": null,
-  "batchedInto": null,
   "inputs": [],
   "toolCalls": [],
-  "filesChanged": [],
   "usage": {
     "inputTokens": 42,
     "outputTokens": 18,
     "costUsd": 0.0000132,
+    "activeMs": 480,
     "vmMs": 0
   },
   "error": null
@@ -80,7 +84,7 @@ curl -s -X POST "https://run.camelai.com/v2/runs" \
 
 ## Decision classifier (`POST /v2/decisions`)
 
-`POST /v2/decisions` classifies text into exactly one of your allowed `choices` and returns calibrated probability `scores` summing to `1.0`, the winning `choice`, its `confidence`, and `costUsd`.
+This endpoint is v2 for now. `POST /v2/decisions` classifies text into exactly one of your allowed `choices` and returns calibrated probability `scores` summing to `1.0`, the winning `choice`, its `confidence`, and `costUsd`.
 
 ```ts
 const result = await client.decisions.decide({
@@ -117,6 +121,6 @@ curl -s -X POST "https://run.camelai.com/v2/decisions" \
 | `input` | `string` | Yes | Non-empty text to classify |
 | `choices` | `string[]` | Yes | Non-empty list of allowed labels |
 | `instructions` | `string` | No | Custom classification instructions |
-| `model` | `string` | No | Model ID (defaults to `openrouter/typesafe/jev-1.14`, TypeSafe Jev 1.14) |
+| `model` | `string` | No | Model ID (defaults to `cloudflare/clef-2` on Workers AI) |
 
-Both `POST /v2/runs` and `POST /v2/decisions` require a tenant API key (`cr_live_...`).
+Both `POST /v3/runs` and `POST /v2/decisions` require a tenant API key (`cr_live_...`).

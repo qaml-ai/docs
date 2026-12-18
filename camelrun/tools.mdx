@@ -1,16 +1,18 @@
 ---
-title: 'camelRun v2 tools: local WebSocket, HTTP webhooks, MCP, and built-ins'
+title: 'camelRun tools: WebSocket, HTTP webhooks, MCP, and built-ins'
 sidebarTitle: 'Tools'
-description: 'Give camelRun v2 agents tools via local WebSockets (defineTool), HTTP webhooks, signed MCP servers with runtime JWTs, and built-in suites.'
+description: 'Give camelRun agents and sessions tools via local WebSockets, HTTP webhooks, signed MCP servers with runtime JWTs, and built-in suites.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/tools.md)
 
-camelRun v2 supports four ways to give an agent tools. You can combine all four on the same agent.
+camelRun supports four ways to give an agent or session tools. You can combine all four on the same agent or session.
+
+On the v3 REST API, configure `tools`, `mcpServers`, and `builtins` on an agent (`POST /v3/agents`, `PUT /v3/agents/{agent}`, `PATCH /v3/agents/{agent}`) or override them when creating a session (`POST /v3/sessions`). The TypeScript SDK (`@camelai/run` 2.x) examples below call v2 endpoints, where a session is called an `agent` in code. In v2 paths a session is called an agent.
 
 ## 1. Local tools over WebSocket (`defineTool`)
 
-When you pass a tool with an `execute` function in `@camelai/run`, the SDK registers it with the agent and opens a hibernatable WebSocket to `/v2/agents/:idOrKey/ws`. When the model invokes the tool, camelRun dispatches `{ type: "tool_call", callId, name, args }` over the socket, your process runs `execute(args)`, and the SDK sends back `{ type: "tool_result", callId, result, error }`.
+This WebSocket endpoint is v2 for now. When you pass a tool with an `execute` function in `@camelai/run`, the SDK registers it with the session and opens a hibernatable WebSocket to `/v2/agents/:idOrKey/ws`. When the model invokes the tool, camelRun dispatches `{ type: "tool_call", callId, name, args }` over the socket, your process runs `execute(args)`, and the SDK sends back `{ type: "tool_result", callId, result, error }`.
 
 ```ts
 import { CamelRun, defineTool } from "@camelai/run";
@@ -44,9 +46,9 @@ console.log(run.text);
 client.close();
 ```
 
-- Each WebSocket tool call has a 30-second timeout on the runtime side.
-- Local tools require your process to stay connected while runs execute. For serverless functions, multi-worker web servers, or scheduled agents, use **HTTP webhook tools** or **remote MCP servers** instead.
-- If you attach to an existing agent with `client.agents.get("billing-assistant", { tools: [getInvoice] })` or `agent.attachTools([getInvoice])`, the SDK opens the tool session automatically.
+- Each WebSocket tool step has a 30-second timeout on the runtime side.
+- Local tools require your process to stay connected while runs execute. For serverless functions, multi-worker web servers, or scheduled sessions, use **HTTP webhook tools** or **remote MCP servers** instead.
+- If you attach to an existing session with `client.agents.get("billing-assistant", { tools: [getInvoice] })` or `agent.attachTools([getInvoice])`, the SDK opens the tool connection automatically.
 
 ## 2. HTTP webhook tools
 
@@ -86,11 +88,11 @@ When invoked, camelRun sends a `POST` request with JSON body:
 }
 ```
 
-Any 2xx response body is returned to the model (JSON is parsed automatically). Non-2xx responses are surfaced to the model as a tool error. Setting `requiresApproval: true` pauses the run with `status: "input_required"` before calling the URL; see [Human input](/camelrun/human-input).
+Any 2xx response body is returned to the model (JSON is parsed automatically). Non-2xx responses are surfaced to the model as a tool error. Setting `requiresApproval: true` pauses the run with `status: "input_required"` before calling the URL; you can also set `approvalSummary` to format a one-line approval prompt. See [Human input](/camelrun/human-input).
 
 ## 3. Remote MCP servers (`mcpServers`)
 
-Attach any Streamable HTTP MCP server to an agent or definition. At turn start, camelRun calls `tools/list` on each server, optionally filters by `allowTools`, and exposes discovered tools to the model as `<serverName>__<toolName>`.
+Attach any Streamable HTTP MCP server to an agent or session. At turn start, camelRun calls `tools/list` on each server, optionally filters by `allowTools`, and exposes discovered tools to the model as `<serverName>__<toolName>`. With OAuth, attaching or detaching stored credentials for MCP servers requires the `credential:write` grant in addition to `agents`.
 
 ```ts
 const agent = await client.agents.upsert("app-builder", {
@@ -122,66 +124,67 @@ const agent = await client.agents.upsert("app-builder", {
 
 ### Verifying runtime tool identity JWTs
 
-When `auth: { type: "runtime" }` is set, camelRun signs an EdDSA (`Ed25519`) JWT valid for 2 minutes and sends it in `Authorization: Bearer <jwt>`. Fetch the runtime's public keys from:
+When `auth: { type: "runtime" }` is set, camelRun signs an EdDSA (`Ed25519`) JWT valid for 2 minutes and sends it in `Authorization: Bearer <jwt>`. The JWKS endpoint is v2 for now; fetch the runtime's public keys from:
 
 ```text
 GET https://run.camelai.com/v2/.well-known/jwks.json
 ```
 
-JWT claims:
+Tool identity JWT claim names (`agent`, `definition`, `client_id`) keep their existing names for backwards compatibility:
 
 | Claim | Value |
 | --- | --- |
 | `iss` | Runtime issuer (`TOOL_IDENTITY_ISSUER`, e.g. `https://run.camelai.com/v2`) |
 | `aud` | Configured `audience` or `<origin><pathname>` of the MCP server URL |
-| `sub` | `agent.toolIdentity.subject` (or `agent.id` if `toolIdentity` is unset) |
+| `sub` | `toolIdentity.subject` on the session (or the session ID `agt_...` if `toolIdentity` is unset) |
 | `tenant` | Tenant ID (`tnt_...`) |
-| `agent` | Agent ID (`agt_...`) |
-| `definition` | Optional definition slug |
-| `ctx` | Optional `agent.toolIdentity.context` object |
+| `agent` | Session ID (`agt_...`) |
+| `definition` | Optional agent slug |
+| `ctx` | Optional `toolIdentity.context` object on the session |
 | `req` | Run ID (`run_...`) on `tools/call` |
 | `tcid` | Tool call ID on `tools/call` |
-| `act` | Run `actor` (if set by your tenant credential on `POST /v2/agents/:idOrKey/runs`) |
+| `act` | Run `actor` identifying the person (if set by your tenant credential on `POST /v3/sessions/{session}/runs` or `/messages`) |
 | `approval` | `{ input, by: { id }, at }` when resuming after a tenant-approved input request |
 
 Every `tools/call` on a signed MCP server also passes `_meta`:
 
 - `_meta["agent-runtime/callId"]`: unique UUID for this attempt
 - `_meta["agent-runtime/toolCallId"]`: tool call ID
-- `_meta["agent-runtime/idempotencyKey"]`: stable key `[agentId, runId, toolCallId]` across retries and human-approval resumes
+- `_meta["agent-runtime/idempotencyKey"]`: stable key combining the session ID (`agt_...`), `runId`, and `toolCallId` across retries and human-approval resumes
 - `_meta["io.modelcontextprotocol/clientCapabilities"]`: `{ elicitation: { form: {}, url: {} } }`
 
 Signed MCP servers can pause a run for approval (`agent-runtime/approval`) or structured elicitation (`elicitation/create` in `form` or `url` mode). See [Human input](/camelrun/human-input).
 
 ## 4. Built-in tool suites (`builtins`)
 
-Enable built-in capabilities by listing suite names in `builtins`:
+Enable built-in capabilities by listing suite names in `builtins` on an agent or session:
 
 | Suite | Tools exposed | Description |
 | --- | --- | --- |
-| `files` | `read_file`, `view_image`, `write_file`, `edit_file`, `list_files`, `grep_files`, `delete_file`, `repo_checkpoint`, `repo_restore`, `repo_history` | Git-backed workspace file operations on the agent's `camelFS` repository |
+| `files` | `read_file`, `view_image`, `write_file`, `edit_file`, `list_files`, `grep_files`, `delete_file`, `repo_checkpoint`, `repo_restore`, `repo_history` | Git-backed workspace file operations on the session's `camelFS` repository |
 | `images` | `render_image` | Render an SVG (with optional repo image inputs) to PNG, save it in the repo, and inspect the result |
 | `browser` | Browser tools | Render pages, capture screenshots/markdown, and extract content via Cloudflare Browser Rendering (Kitesurf default, Chromium optional, or your own CDP browser) |
 | `bash` | `bash` | Persistent Linux container (Node 24, Python 3, git, ripgrep) over `/workspace` with atomic Git commits and free pre-warming |
 | `codemode` | `codemode` | Execute sandboxed async JavaScript in QuickJS with access to `tools.<name>(args)` and `fs.readFile` / `fs.writeFile` / `fs.readdir` |
-| `delegate` | `delegate`, `spawn_agent`, `send_message`, `wait_agent` | Synchronous and asynchronous child-agent delegation |
+| `delegate` | `delegate`, `spawn_agent`, `send_message`, `wait_agent` | Synchronous and asynchronous child-session delegation (built-in tool names stay unchanged) |
 | `workflows` | `workflow_run` | Run deterministic replay-cached JavaScript workflows with `wf.*` |
 | `web_search` | `web_search` | Search the web (`query`, optional `limit`) via Cloudflare Web Search (Ceramic default) or Exa, Brave, or Parallel |
 | `web_fetch` | `web_fetch` | Fetch an HTTP/HTTPS URL (`url`, optional `maxChars`) |
-| `human` | `ask_human` | Pause the run and ask a human a question (`question`, optional `options`) |
-| `skills` | `read_skill`, `search_skills` | Discover and read tenant-scoped skills (`/v2/skills`) and repo-local `.agents/skills/*/SKILL.md` bundles |
-| `tool_search` | `tool_search` | Search deferred tools on demand when an agent has many tools configured |
+| `human` | `ask_human` | Pause the run and ask a person a question (`question`, optional `options`) |
+| `skills` | `read_skill`, `search_skills` | Discover and read tenant-scoped skills (`/v2/skills`, v2 for now) and repo-local `.agents/skills/*/SKILL.md` bundles |
+| `tool_search` | `tool_search` | Search deferred tools on demand when an agent or session has many tools configured |
 
 ## Connecting MCP clients to camelRun
 
-In addition to attaching external `mcpServers` to your agents, camelRun itself serves two Streamable HTTP MCP surfaces:
+In addition to attaching external `mcpServers` to your agents and sessions, camelRun serves Streamable HTTP MCP endpoints of its own:
 
-- **Hosted tenant MCP (`https://run.camelai.com/mcp` and `/v2/mcp`):** Manage agents, runs, repos, definitions, skills, schedules, models, and billing from Claude Code, Codex, Cursor, or any MCP client using OAuth or `Authorization: Bearer $CAMELRUN_API_KEY`.
-- **Per-agent MCP (`https://run.camelai.com/v2/agents/:idOrKey/mcp`):** Expose any individual agent as a single-tool MCP server (`message({ text, requestId? })`) with SSE progress notifications and MCP elicitation, accepting a tenant key (`cr_live_...`), the agent's scoped token (`agt_tok_...`), or OAuth.
+- **Hosted v3 tenant MCP (`https://run.camelai.com/v3/mcp`):** Connect Claude Code, Codex, Cursor, or any MCP client to one team using OAuth or `Authorization: Bearer $CAMELRUN_API_KEY`. Every v3 REST operation is exposed as a tool with the same name (`create_agent`, `create_session`, `get_session`, `send_message`, `list_calls`, `list_models`, `list_inputs`, `create_schedule`, and so on). Pass path parameters and query or JSON fields as top-level tool arguments (for example `send_message` with `{"session":"ticket-41","prompt":"Continue"}`). MCP omits `sessionToken` and webhook signing secrets, and requires `confirm: true` to create, delete, or change a webhook's destination or event filters.
+- **Legacy v2 tenant MCP (`https://run.camelai.com/mcp` and `/v2/mcp`):** Separate v2 catalog that also includes standalone skill and credential management, which do not have standalone `/v3/mcp` tools yet.
+- **Per-session MCP (`https://run.camelai.com/v2/agents/:idOrKey/mcp`):** This endpoint is v2 for now (in v2 paths a session is called an agent). Exposes any individual session as a single-tool MCP server (`message({ text, requestId? })`) with SSE progress notifications and MCP elicitation, accepting a tenant key (`cr_live_...`), the session's scoped token (`agt_tok_...`), or OAuth.
 
 ### Using `codemode`
 
-With `builtins: ["codemode"]`, the model can write an async JavaScript function body executed in an isolated QuickJS sandbox to chain multiple tool calls and file reads in a single turn step:
+With `builtins: ["codemode"]`, the model can write an async JavaScript function body executed in an isolated QuickJS sandbox to chain multiple tool executions and file reads in a single turn step:
 
 ```js
 const files = await fs.readdir("src");

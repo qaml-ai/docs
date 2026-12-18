@@ -1,18 +1,18 @@
 ---
-title: 'Files, camelFS repositories, and Linux containers in camelRun v2'
+title: 'Files, camelFS repositories, and Linux containers in camelRun'
 sidebarTitle: 'Files and camelFS'
-description: 'Store agent files in camelFS Git-backed repositories (/v2/repos), attach pinned files to runs, and run persistent bash shells in Linux containers at /workspace.'
+description: 'Store session files in camelFS Git-backed repositories (/v2/repos), attach pinned files to runs, and run persistent bash shells in Linux containers.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/files.md)
 
-camelRun v2 replaces v1 mutable volumes and multi-path mounts (`/v1/volumes`, `/v1/agents/:id/mounts`) with **CamelFS**, a content-addressed Git-backed repository service at `/v2/repos`.
+camelRun stores session files in **CamelFS**, a content-addressed Git-backed repository service (replacing retired v1 volumes and mounts). Every session binds to a single repository (`repoId`) and branch (`branch`, default `refs/heads/main`), mounted at `/workspace`. Every file edit, API write, and bash command produces an immutable commit SHA-256, giving you full history, checkpoints, instant forking, and restore.
 
-Every agent binds to a single repository (`repoId`) and branch (`branch`, default `refs/heads/main`), mounted at `/workspace`. Every file edit, API write, and bash command produces an immutable commit SHA-256, giving you full history, checkpoints, instant forking, and restore.
+The standalone `/v2/repos` endpoints are v2 for now, while session repository provisioning (`PUT /v3/sessions/{session}/repo`) and session forking (`POST /v3/sessions/{session}/fork`) use v3.
 
 ## Create and bind a repository
 
-Create a repository and attach it when upserting an agent:
+Create a repository and attach it when creating a session. The TypeScript SDK (`@camelai/run` 2.x) below calls v2 endpoints, where a session is called an `agent` in code:
 
 ```ts
 const repo = await client.repos.create({ name: "support-kb" });
@@ -33,32 +33,32 @@ const agent = await client.agents.upsert("support-agent", {
 });
 ```
 
-- If you omit `repoId` when upserting an agent, camelRun provisions a dedicated repository on demand when the agent first uses file or bash tools, or when you call `PUT /v2/agents/:idOrKey/repo`.
-- Each agent binds one `(repoId, branch)` pair. Forking an agent (`POST /v2/agents/:idOrKey/fork`) automatically forks its CamelFS lineage so both agents diverge independently while sharing content-addressed objects.
+- If you omit `repoId` when creating a session, camelRun provisions a dedicated repository on demand when the session first uses file or bash tools, or when you call `PUT /v3/sessions/{session}/repo` (or the hosted `/v3/mcp` tool `ensure_session_repo`).
+- Each session binds one `(repoId, branch)` pair. Forking a session (`POST /v3/sessions/{session}/fork` or `fork_session` on `/v3/mcp`, with optional `forkRepo` and `atCommit`) forks its CamelFS lineage so both sessions diverge independently while sharing content-addressed objects.
 
 ## Repository API (`/v2/repos`)
 
-All repository endpoints require a tenant API key (`cr_live_...`).
+The `/v2/repos` endpoints below are v2 for now. All repository endpoints require a tenant API key (`cr_live_...`).
 
-| Method and path | SDK method | Purpose |
+| Method and path | SDK or MCP | Purpose |
 | --- | --- | --- |
 | `POST /v2/repos` | `client.repos.create({ name? })` | Create a new repository (`{ repoId, name, lineage, defaultRef, commit }`) |
 | `GET /v2/repos` | `client.repos.list()` | List all repositories for the tenant |
 | `GET /v2/repos/:repoId` | `client.repos.get(repoId)` | Get repository metadata and current `refs` (including active leases) |
-| `DELETE /v2/repos/:repoId` | `client.repos.delete(repoId)` | Stop active VMs on the repo and delete it |
+| `DELETE /v2/repos/:repoId` | `client.repos.delete(repoId)` | Stop active containers on the repo and delete it |
 | `GET /v2/repos/:repoId/files?path=&at=&offset=&limit=` | `client.repos.read(repoId, { path, at?, offset?, limit? })` | Read one file (UTF-8 `content` or `base64` for binary files) at a ref or commit |
-| `GET /v2/repos/:repoId/read-all?at=&path=` | (REST) | Read all files under an optional prefix at one consistent commit (up to 1,000 files and 16 MiB total) |
+| `GET /v2/repos/:repoId/read-all?at=&path=` | (v2 REST) | Read all files under an optional prefix at one consistent commit (up to 1,000 files and 16 MiB total) |
 | `POST /v2/repos/:repoId/write` | `client.repos.write(repoId, input)` | Atomic multi-file `puts`, `deletes`, and `moves` producing a new commit |
 | `GET /v2/repos/:repoId/ls?at=&path=&recursive=&glob=` | `client.repos.ls(repoId, opts)` | List files and directories (`recursive=1` by default, pass `recursive=0` for shallow) |
 | `POST /v2/repos/:repoId/grep` | `client.repos.grep(repoId, { pattern, at?, pathPrefix?, maxMatches? })` | Regex search across repository files |
 | `GET /v2/repos/:repoId/history?ref=&limit=` | `client.repos.history(repoId, { ref?, limit? })` | List recent commits (`commit`, `tree`, `parents`, `author`, `message`, `createdAt`) |
-| `POST /v2/repos/:repoId/fork` | (REST) | Fork a repository into a new independent repository (`{ name?, sourceRef?, atCommit? }`) |
+| `POST /v2/repos/:repoId/fork` | (v2 REST) | Fork a repository into a new independent repository (`{ name?, sourceRef?, atCommit? }`) |
 | `POST /v2/repos/:repoId/restore` | `client.repos.restore(repoId, { targetCommit, ref?, message? })` | Restore a branch to a previous commit SHA |
-| `PUT /v2/agents/:idOrKey/repo` | (REST) | Ensure an agent has a provisioned repository and return `{ repoId, lineage, branch }` |
+| `PUT /v3/sessions/{session}/repo` | v3 REST / `/v3/mcp` `ensure_session_repo` | Ensure a session has a provisioned repository |
 
 ### Atomic writes and optimistic concurrency
 
-`POST /v2/repos/:repoId/write` commits multiple file puts, deletes, and moves in a single transaction:
+`POST /v2/repos/:repoId/write` (v2 endpoint) commits multiple file puts, deletes, and moves in a single transaction:
 
 ```ts
 const write = await client.repos.write(repo.repoId, {
@@ -77,11 +77,11 @@ console.log(write.commit, write.changed);
 ```
 
 - Pass `expectedCommit` to prevent conflicting overwrites (a mismatch returns a conflict error).
-- If an agent currently holds a live container lease on `(lineage, ref)`, writes with the matching `holder` apply directly into the running container's `/workspace` and commit the updated tree. Writes from a different holder return `409 ref_leased`.
+- If a session currently holds a live container lease on `(lineage, ref)`, writes with the matching `holder` apply directly into the running container's `/workspace` and commit the updated tree. Writes from a different holder return `409 ref_leased`.
 
 ## Attach files to a run
 
-In camelRun v2, attachments are immutable references to files already committed to the agent's repository. Write the file first with `repos.write`, then pass its `path`, resulting `commit` SHA-256, and `contentType` in `files`:
+Attachments are immutable references to files already committed to the session's repository. Write the file first with `repos.write` (`POST /v2/repos/:repoId/write`), then pass its `path`, resulting `commit` SHA-256, and `contentType` in `files` when starting a run (in the v2 TypeScript SDK below, `agent` is a session):
 
 ```ts
 const written = await client.repos.write(agent.repoId!, {
@@ -103,15 +103,15 @@ const run = await agent.run("What is wrong in this screenshot?", {
 Attachment rules and limits:
 
 - Up to **20 files** per run (`413 attachment_count`).
-- Attachments require `whileRunning: "queue"` (cannot be sent on a `steer`) and an agent with a configured repository (`400 invalid_attachments`).
+- Attachments require `whileRunning: "queue"` (cannot be sent on a `steer`) and a session with a configured repository (`400 invalid_attachments`).
 - Each file is verified at its pinned `commit` before the run starts. History retains the pinned `(path, commit, contentType)` reference so later overwrites or deletes never alter earlier turns.
 - **Images (`image/png`, `image/jpeg`, `image/gif`, `image/webp`)** are passed natively to vision-capable models. Images larger than `3.75 MiB` (up to `32 MiB`) are automatically scaled down to fit within `1,568 px` per side for model input while the original bytes stay untouched in the repo.
-- Across a single model request, camelRun includes the newest images up to **40 images** (90 for Anthropic) and **20 MiB** of base64 payload. Older images beyond that budget remain readable by the agent using `read_file` or `view_image` with their pinned `commit`.
-- Non-image files are referenced in the prompt with their path, commit, media type, and byte size so the agent can inspect them with `read_file`.
+- Across a single model request, camelRun includes the newest images up to **40 images** (90 for Anthropic) and **20 MiB** of base64 payload. Older images beyond that budget remain readable in the session using `read_file` or `view_image` with their pinned `commit`.
+- Non-image files are referenced in the prompt with their path, commit, media type, and byte size so the model can inspect them with `read_file`.
 
-## Agent built-in file tools (`builtins: ["files"]`)
+## Built-in file tools (`builtins: ["files"]`)
 
-Enabling the `files` built-in suite gives the agent direct Git-backed workspace tools without needing a VM:
+Enabling the `files` built-in suite on an agent or session gives it direct Git-backed workspace tools without needing a container:
 
 | Tool | Purpose |
 | --- | --- |
@@ -128,11 +128,11 @@ Enabling the `files` built-in suite gives the agent direct Git-backed workspace 
 
 ## Persistent Linux containers (`builtins: ["bash"]`)
 
-Enabling the `bash` built-in suite gives the agent a persistent Linux container (with **Node 24, Python 3, git, and ripgrep** pre-installed) mounted over its repository at `/workspace`:
+Enabling the `bash` built-in suite on an agent or session gives each session a persistent Linux container (with **Node 24, Python 3, git, and ripgrep** pre-installed) mounted over its repository at `/workspace`:
 
-- **One container per `(lineage, ref)`**: Shell state (`cwd` and exported environment variables) persists across `bash` calls during a session.
-- **Free pre-warming**: camelRun starts warming the workspace container at run start for `bash` agents at no charge.
-- **Lazy FUSE + OverlayFS**: The container boots with a read-only FUSE lowerdir that lazily fetches immutable blobs from `camelFS` under a writable `overlayfs` at `/workspace`.
-- **Atomic post-command commits**: After every `bash` command finishes, `camelFS` scans only changed files in the overlay upperdir and commits them atomically back to the branch. Changed paths are reported in `run.filesChanged`.
+- **One container per `(lineage, ref)`**: Shell state (`cwd` and exported environment variables) persists across `bash` steps during a session.
+- **Free pre-warming**: camelRun starts warming the workspace container at run start for sessions with `bash` enabled at no charge.
+- **Lazy workspace loading**: The container mounts a writable `/workspace` that lazily fetches immutable repository files from `camelFS` on demand.
+- **Atomic post-command commits**: After every `bash` command finishes, `camelFS` scans only changed files in `/workspace` and commits them atomically back to the branch. Changed paths are reported in `run.filesChanged`, and you can read diffs or patches with `GET /v3/sessions/{session}/runs/{runId}/artifacts` or `GET /v3/runs/{runId}/artifacts` (`get_session_run_artifacts` / `get_run_artifacts` on `/v3/mcp`).
 - **Metered execution**: Active command execution time is recorded in `run.usage.vmMs` and billed at the [rate for the container size](/camelrun/pricing#linux-container-rates). The default `standard-2` costs about `$0.129/hr` of active command time. Idle container time and pre-warming are `$0`.
-- **Seamless coexistence**: File tools (`write_file`, `edit_file`, `delete_file`) and `bash` share the same agent lease so they never conflict during a turn.
+- **Seamless coexistence**: File tools (`write_file`, `edit_file`, `delete_file`) and `bash` share the same session lease so they never conflict during a turn.

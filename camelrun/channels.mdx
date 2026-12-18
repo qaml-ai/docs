@@ -1,21 +1,25 @@
 ---
-title: 'Channels: Telegram, Slack, email, and HTTP for camelRun v2'
+title: 'Channels: Telegram, Slack, email, and HTTP (camelRun v2 API)'
 sidebarTitle: 'Channels'
-description: 'Connect Telegram, Slack, email, and HTTP channels at /v2/channels with pairing, scoped durable agents, streaming replies, and interactive approvals.'
+description: 'Connect Telegram, Slack, email, and HTTP channels at /v2/channels with pairing, scoped sessions, streaming replies, and interactive approvals.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/channels.md)
 
-A channel lets people talk to camelRun agents from **Telegram**, **Slack**, or **email**, or lets your product route its own end users' messages to agents over **HTTP**. You choose who may write (`access`), how messages map to durable agents (`scope`), and which agent answers (`definition` or `agentConfig`). camelRun handles webhooks, signature verification, retries, rate limits, typing indicators, streaming replies, and message splitting.
+A channel lets people talk to camelRun agents from **Telegram**, **Slack**, or **email**, or lets your product route messages from people in your app to camelRun sessions over **HTTP**. You choose who may write (`access`), how messages map to sessions (`scope`), and which agent answers (`definition` or `agentConfig`). camelRun handles webhooks, signature verification, retries, rate limits, typing indicators, streaming replies, and message splitting.
 
-| Kind | You provide | Messages arrive via | Default conversation (one agent) |
+| Kind | You provide | Messages arrive via | Default conversation (one session) |
 | --- | --- | --- | --- |
 | `telegram` | `credentials.botToken` from `@BotFather` | A webhook camelRun registers for you | A chat, or a forum topic |
 | `slack` | A Slack app created from a manifest link, then `credentials.botToken` and `credentials.signingSecret` | The app's Events API and Interactivity URL | A thread opened by an `@mention`, or a DM |
 | `email` | Nothing (an address is generated for you, or pick one in `settings.address`) | Cloudflare Email Routing to camelRun | An email thread |
-| `http` | Optionally `scope`, `secret`, `outboundUrl`, and `webhookSettings` | Your server POSTs to `/v2/channels/:id/inbound` | A `threadId`, or one agent per end user with `scope: "user"` |
+| `http` | Optionally `scope`, `secret`, `outboundUrl`, and `webhookSettings` | Your server POSTs to `/v2/channels/:id/inbound` | A `threadId`, or one session per person with `scope: "user"` |
 
 Manage channels through `/v2/channels`, the TypeScript SDK (`client.channels`), or the **Channels** page in [run.camelai.com/console](https://run.camelai.com/console). All management routes accept a tenant API key (`Authorization: Bearer cr_live_...`) or `X-Admin-Key` with `X-Tenant-Id`.
+
+<Note>
+Channel endpoints stay on the v2 API (`/v2/channels`) for now, and the TypeScript SDK (`@camelai/run`) calls those v2 endpoints. In v2 paths and payloads, an agent is called a `definition` and a session is called an `agent` (for example `agentConfig`, `agentId`, `agentKey`, and `/v2/agents/:idOrKey`).
+</Note>
 
 ## Telegram
 
@@ -34,14 +38,14 @@ curl -s -X POST "https://run.camelai.com/v2/channels" \
 
 camelRun validates the token with `getMe`, automatically registers the channel's webhook with a random `secret_token` (verified on every `X-Telegram-Bot-Api-Secret-Token` header), and returns a masked token, `webhookUrl`, `pairingCode`, `pairingExpiresAt`, and a `pairUrl` shaped like `https://t.me/<bot>?start=<code>` (unless `access.mode` is `"anyone"`).
 
-Open `pairUrl` (or scan it as a QR code) and tap **Start**. You become the bot's owner (`access.owner`), and by default only your messages reach the agent.
+Open `pairUrl` (or scan it as a QR code) and tap **Start**. You become the bot's owner (`access.owner`), and by default only your messages start runs.
 
 How Telegram channels behave:
 
 - **Formatting and splitting:** Replies are rendered as Telegram HTML and split at 4,096 characters without breaking code blocks.
-- **Streaming and typing:** In direct messages, replies stream as native drafts (`sendMessageDraft`). In groups, camelRun posts once and edits roughly once per second. The typing indicator refreshes while the agent works.
-- **Groups:** In a group chat, the bot responds to `@mentions` (`@yourbot`) and replies to its own messages. Turn off privacy mode in `@BotFather` if you want the agent to see other group messages as context.
-- **Files:** Inbound photos, documents, voice notes, and videos up to 20 MB are downloaded from Telegram and saved into the agent's workspace under `channel-files/`. Outbound files (via `send_channel_message`) support photos up to 10 MB and other files up to 50 MB.
+- **Streaming and typing:** In direct messages, replies stream as native drafts (`sendMessageDraft`). In groups, camelRun posts once and edits roughly once per second. The typing indicator refreshes while the run is active.
+- **Groups:** In a group chat, the bot responds to `@mentions` (`@yourbot`) and replies to its own messages. Turn off privacy mode in `@BotFather` if you want the session to see other group messages as context.
+- **Files:** Inbound photos, documents, voice notes, and videos up to 20 MB are downloaded from Telegram and saved into the session's workspace under `channel-files/`. Outbound files (via `send_channel_message`) support photos up to 10 MB and other files up to 50 MB.
 - **Rate limits:** Telegram allows roughly 1 message per second per chat and 20 per minute per group (and up to 30 per second across a bot). camelRun queues outbound parts to stay under those limits and waits out any `retry_after`.
 
 ## Slack
@@ -89,8 +93,8 @@ Slack channels use your own Slack app installed in one workspace.
 
 How Slack channels behave:
 
-- **Signatures and 3-second acknowledgement:** Every request is checked with Slack's v0 HMAC signature over the raw body (5-minute window), recorded durably, and acknowledged immediately. The agent turn runs afterward, so Slack's 3-second deadline is never exceeded.
-- **Threads and context:** An `@mention` in a channel opens a thread bound to one agent. Subsequent messages in that thread without a mention reach the agent as context rather than starting new turns.
+- **Signatures and 3-second acknowledgement:** Every request is checked with Slack's v0 HMAC signature over the raw body (5-minute window), recorded durably, and acknowledged immediately. The run starts afterward, so Slack's 3-second deadline is never exceeded.
+- **Threads and context:** An `@mention` in a channel opens a thread bound to one session. Subsequent messages in that thread without a mention reach the session as context rather than starting new runs.
 - **Progress and streaming:** Progress displays with `assistant.threads.setStatus`; replies stream natively using `chat.startStream`, `chat.appendStream`, and `chat.stopStream`.
 - **Files:** Shared files are downloaded with the bot token strictly from `files.slack.com`.
 - **Lifecycle:** Uninstalling the app (`app_uninstalled`) or revoking its token (`tokens_revoked`) disables the channel (`status: "disabled"`, with `statusReason`).
@@ -126,15 +130,15 @@ Email channels refuse HTTP requests to `POST /v2/channels/:id/inbound`; mail arr
 How email channels behave:
 
 - **Sender verification:** Cloudflare checks SPF, DKIM, and DMARC before invoking the Worker and prepends `Authentication-Results: mx.cloudflare.net; ...`. camelRun inspects only the first `Authentication-Results` header, and only when written by `mx.cloudflare.net`. A sender is `verified: true` when DMARC passes, or when SPF and DKIM both pass for domains aligned with the `From` domain. Anything else is `verified: false`.
-- **Access and untrusted content:** Email is a public source where anyone can write to an address. In the console, new email channels default to an allowlist (passing `access.allow` over the API selects `"allowlist"`; omitting `access` defaults to `"owner"`, paired by sending `pair <code>` in the subject from a verified sender). An unverified sender can only reach an `"anyone"` channel. Every email turn prepends a warning that the message comes from a public source and should be treated as untrusted data.
+- **Access and untrusted content:** Email is a public source where anyone can write to an address. In the console, new email channels default to an allowlist (passing `access.allow` over the API selects `"allowlist"`; omitting `access` defaults to `"owner"`, paired by sending `pair <code>` in the subject from a verified sender). An unverified sender can only reach an `"anyone"` channel. Every email run prepends a warning that the message comes from a public source and should be treated as untrusted data.
 - **Stricter default limits:** Email channels default to 3 messages per minute per sender, 50 per day per sender, 500 per day per channel, and 100 proactive messages per day.
 - **Automatic mail filtering:** Auto-replies (`Auto-Submitted`), bulk/list/junk mail, mailing lists, bounces (`mailer-daemon`, `postmaster`), and mail from the channel's own domain are dropped.
-- **Attachments:** Inbound attachments are saved to `channel-files/` in the agent's workspace. The agent attaches outbound files using `send_channel_message`.
+- **Attachments:** Inbound attachments are saved to `channel-files/` in the session's workspace. Runs attach outbound files using `send_channel_message`.
 - **Your own domain:** Forward mail from your domain to the channel address (replies still send from the channel address), or on a self-hosted Cloudflare deployment add your domain to `CHANNEL_EMAIL_DOMAIN` and route it to the API Worker.
 
 ## HTTP and SDK embedding
 
-An `http` channel connects your own application or webhook producer to camelRun agents using your own thread or end-user IDs.
+An `http` channel connects your own application or webhook producer to camelRun sessions using your own thread or person IDs. The TypeScript SDK (`@camelai/run`) calls the v2 channel endpoints, where `definition` names an agent.
 
 ```ts
 import { CamelRun } from "@camelai/run";
@@ -166,9 +170,9 @@ for await (const event of camel.channels.http(channel.id).stream({
 
 POST `{ text | prompt | message, threadId?, endUser? }` authenticated with either a tenant API key (`Authorization: Bearer ...`) or the channel's signature header:
 
-- **Synchronous reply (`202`):** By default, camelRun waits for the run and returns `{ ok, accepted, channelId, threadId, agentId, agentKey, runId, status, reply, endUser? }`.
+- **Synchronous reply (`202`):** By default, camelRun waits for the run and returns `{ ok, accepted, channelId, threadId, agentId, agentKey, runId, status, reply, endUser? }` (in this v2 response, `agentId` and `agentKey` identify the session).
 - **Streaming SSE (`?stream=1` or `Accept: text/event-stream`):** Starts the run and streams `AgentEvent` SSE frames immediately, with `X-CamelRun-Run` and `X-CamelRun-Agent-Key` response headers.
-- **End-user scoping (`scope: "user"`):** Each `endUser` (`1` to `128` characters of `A-Za-z0-9._:@+-`) maps to a dedicated agent keyed `ch_<channel>_u_<endUser>`, which you can also inspect or manage through `/v2/agents/:idOrKey`.
+- **Per-person scoping (`scope: "user"`):** Each `endUser` (`1` to `128` characters of `A-Za-z0-9._:@+-`) maps to a dedicated session keyed `ch_<channel>_u_<endUser>`, which you can inspect or manage through `/v3/sessions/{session}` (or `/v2/agents/:idOrKey` in v2).
 - **Idempotency:** Pass `Idempotency-Key`, `Webhook-Id`, or your configured `webhookSettings.idHeader` so retried deliveries do not start a second run for 7 days.
 - **Signed outbound replies:** When `outboundUrl` is set, camelRun POSTs each reply there signed with `X-CamelRun-Signature: t=<unixSec>,v1=<hmacSha256Hex>` over `${timestamp}.${payload}`.
 - **Legacy external webhook route:** `POST /channels/webhook/:id` remains supported for migrated external webhook URLs and returns `202` immediately without waiting for the run.
@@ -192,42 +196,42 @@ Secrets starting with `whsec_` decode the remaining base64 suffix as the HMAC ke
 
 ## Access control (`access`)
 
-Telegram, Slack, and email channels enforce `access` before starting a turn. (`http` channels take no `access` settings because your server is the only sender.)
+Telegram, Slack, and email channels enforce `access` before starting a run. (`http` channels take no `access` settings because your server is the only sender.)
 
-| `access.mode` | Who may start turns | Notes |
+| `access.mode` | Who may start runs | Notes |
 | --- | --- | --- |
 | `owner` (default) | Only `access.owner` | Pair using `pairUrl` or `pair <code>`, or set `access.owner` via API (`null` unpairs). Call `POST /v2/channels/:id/pair` for a fresh 24-hour single-use code. |
 | `allowlist` | The owner and entries in `access.allow` | Accepts platform IDs, `@handles`, email addresses, or `@domain` (email). Passing `access.allow` without `mode` selects `allowlist`. |
 | `workspace` | Everyone in the owner's Slack workspace or at the owner's email domain | Supported on `slack` and `email` only (not `telegram` or `http`). |
 | `anyone` | Anyone who finds the bot or address | Requires `access.confirm: true` (otherwise returns `400 confirmation_required`) because external senders spend your credits. |
 
-- **`access.approvers`:** Additional platform IDs or handles allowed to answer an agent's approvals and questions besides the sender who started the turn and the owner.
+- **`access.approvers`:** Additional platform IDs or handles allowed to answer a session's approvals and questions besides the sender who started the run and the owner.
 - **Denied senders:** Senders who fail access checks receive no reply; the event log records `access_denied`.
 
-## Scope: which agent answers (`scope`)
+## Scope: which session answers (`scope`)
 
-| `scope` | One agent per | Supported kinds |
+| `scope` | One session per | Supported kinds |
 | --- | --- | --- |
 | `thread` (default) | Thread (Slack thread, Telegram forum topic, email thread, or `threadId`); a chat without threads is one thread | `telegram`, `slack`, `email`, `http` |
 | `chat` | Chat or Slack channel | `telegram`, `slack` |
 | `user` | Sender across chats (`endUser` on HTTP) | `telegram`, `slack`, `email`, `http` |
-| `shared` | The entire channel: one agent replying in the originating thread | `telegram`, `slack`, `email`, `http` |
+| `shared` | The entire channel: one session replying in the originating thread | `telegram`, `slack`, `email`, `http` |
 | `key` | Custom `keyTemplate` using `{conversation}`, `{thread}`, `{sender}`, and `{channel}` | `telegram`, `slack`, `email`, `http` |
 
-Agent keys are deterministic: `ch_<channel>_<conversation key>_<hash>` for Telegram, Slack, and email; on HTTP, `ch_<channel>_u_<endUser>` with `scope: "user"`, `ch_<channel>_shared` with `scope: "shared"`, or `ch_<channel>_<threadId>`.
+Session keys are deterministic: `ch_<channel>_<conversation key>_<hash>` for Telegram, Slack, and email; on HTTP, `ch_<channel>_u_<endUser>` with `scope: "user"`, `ch_<channel>_shared` with `scope: "shared"`, or `ch_<channel>_<threadId>`. You can also filter channel sessions in v3 with `GET /v3/sessions?channel=<idOrKind>`.
 
 ## Approvals and questions
 
-When an agent pauses for input (`ask_human`, a tool with `requiresApproval: true`, or an MCP elicitation), camelRun presents it natively on the channel:
+When a session pauses for input (`ask_human`, a tool with `requiresApproval: true`, or an MCP elicitation), camelRun presents it natively on the channel:
 
 - **Native buttons:** Telegram (inline keyboard) and Slack (Block Kit) show **Approve** / **Deny** buttons, or one button per option.
-- **Authorized responders:** Only the person whose message started the turn, the channel owner, or an entry in `access.approvers` can respond; taps from anyone else are refused.
+- **Authorized responders:** Only the person whose message started the run, the channel owner, or an entry in `access.approvers` can respond; taps from anyone else are refused.
 - **Text replies:** Replying in text (`yes` / `no`, or the answer text) also resolves the input, and is how email channels answer.
-- **Resolution:** Answers go through the same input path as `POST /v2/agents/:id/inputs/:inputId`, and the button card is edited to record who answered.
+- **Resolution:** Answers go through the same input path as `POST /v3/sessions/{session}/inputs/{inputId}` (and `POST /v2/agents/:id/inputs/:inputId` in v2), and the button card is edited to record who answered.
 
 ## Proactive messages (`send_channel_message`)
 
-Every agent created by a Telegram, Slack, or email channel automatically receives the `send_channel_message` tool:
+Every session created by a Telegram, Slack, or email channel automatically receives the `send_channel_message` tool:
 
 ```json
 {
@@ -239,15 +243,15 @@ Every agent created by a Telegram, Slack, or email channel automatically receive
 }
 ```
 
-- Posts to the current thread (`to: "this"`, default, or the agent's latest conversation when triggered by a schedule), to a conversation the channel already knows (`conversation` and optional `thread`), or as a new thread (`to: "new"`).
+- Posts to the current thread (`to: "this"`, default, or the session's latest conversation when triggered by a schedule), to a conversation the channel already knows (`conversation` and optional `thread`), or as a new thread (`to: "new"`).
 - `files` accepts up to 5 workspace file paths per message (up to 50 MB each).
 - Rate-limited to `limits.proactivePerDay` (default `100`) messages per channel per day.
-- Named `send_channel_message` so it does not conflict with the `delegate` built-in suite's `send_message` tool for child agents.
+- Named `send_channel_message` so it does not conflict with the `delegate` built-in suite's `send_message` tool for child sessions.
 
 ## Delivery, limits, and the event log
 
-- **Record, then acknowledge, then run:** Each platform event is verified on the raw body, deduplicated by platform event ID for 7 days, and written durably before camelRun acknowledges it. Retried webhooks never start a second turn, and each run carries the idempotency key `channel:<channel>:<eventId>`.
-- **Ordered outbox and uncertain sends:** Outbound replies are ordered per conversation, one step per part, with per-chat and per-bot rate buckets that honor `retry_after`. If a send times out or disconnects so delivery is unknown, the part is marked `uncertain`: it is retried only on platforms that deduplicate sends (HTTP), never on Telegram, Slack, or email, and the agent turn is never re-run.
+- **Record, then acknowledge, then run:** Each platform event is verified on the raw body, deduplicated by platform event ID for 7 days, and written durably before camelRun acknowledges it. Retried webhooks never start a second run, and each run carries the idempotency key `channel:<channel>:<eventId>`.
+- **Ordered outbox and uncertain sends:** Outbound replies are ordered per conversation, one step per part, with per-chat and per-bot rate buckets that honor `retry_after`. If a send times out or disconnects so delivery is unknown, the part is marked `uncertain`: it is retried only on platforms that deduplicate sends (HTTP), never on Telegram, Slack, or email, and the run is never re-executed.
 - **Inbound limits (`limits`):**
 
 | Limit field | Default (`telegram`, `slack`) | Default (`email`) |
@@ -260,13 +264,13 @@ Every agent created by a Telegram, Slack, or email channel automatically receive
 Past a per-sender limit, that sender is notified once per window and subsequent messages are dropped until the window resets. Past `perChannelPerDay`, only the first sender over the cap is notified; further messages are dropped until the window resets.
 
 - **Event log (`GET /v2/channels/:id/events`):** Retains 14 days of event IDs and outcomes (`received`, `duplicate`, `access_denied`, `rate_limited`, `run_started`, `sent`, `retry`, `uncertain`, `failed`) plus any `undelivered` outbound parts. Message bodies are never stored in the event log.
-- **Live test panel (`POST /v2/channels/:id/test`):** Runs the channel's definition on a private test conversation (`{ "text": "..." }`) and returns `{ agentKey, agentId, runId, status, reply, ms }`. Nothing is sent to the external platform.
+- **Live test panel (`POST /v2/channels/:id/test`):** Runs the channel's agent on a private test session (`{ "text": "..." }`) and returns `{ agentKey, agentId, runId, status, reply, ms }` (in this v2 response, `agentKey` and `agentId` identify the test session). Nothing is sent to the external platform.
 
 ## Security and `origin` metadata
 
 - **Signature verification:** Verified on the raw body before JSON parsing (Telegram `X-Telegram-Bot-Api-Secret-Token`, Slack v0 HMAC, and your `webhookSettings` for HTTP). Email arrives exclusively through Cloudflare Email Routing.
 - **Sealed credentials and egress isolation:** Bot tokens and signing secrets are sealed with `VAULT_SECRET`, returned masked (such as `1234:...abcd` or `xoxb-...abcd`), and rotated via `PATCH`. Outbound adapter requests go through an egress gateway that allows only the platform's own API hosts, follows no redirects, and injects credentials only for their matching hosts. Inbound files are downloaded only from the platform's own file host.
-- **Prompt framing and tool `origin`:** Every channel turn starts with a header noting the channel kind, conversation, sender, and whether the sender is verified (plus an untrusted-data warning for public or unverified senders). Tools receive the same structured `origin` object:
+- **Prompt framing and tool `origin`:** Every channel run starts with a header noting the channel kind, conversation, sender, and whether the sender is verified (plus an untrusted-data warning for public or unverified senders). Tools receive the same structured `origin` object:
 
 ```json
 {
@@ -286,11 +290,11 @@ MCP servers configured with `auth: { type: "runtime" }` receive `origin` as a cl
 | `POST /v2/channels` | Create a `telegram`, `slack`, `email`, or `http` channel (`201`) |
 | `GET /v2/channels` | List channels (`{ channels }`) |
 | `GET /v2/channels/:id` | Get a channel along with `summary` (`owner`, `paired`, `pairing`, `conversations`, `uncertain`, `failed`, `pending`) |
-| `PATCH /v2/channels/:id` | Update `name`, `definition`, `agentConfig`, `credentials` (re-verified; Telegram webhook re-registered), `scope`, `keyTemplate`, `access`, `limits`, `settings.fromName`, or `status` (`"active"` or `"disabled"`). `kind`, `outboundUrl`, `secret`, `webhookSettings`, and email `settings.address` cannot be changed. |
+| `PATCH /v2/channels/:id` | Update `name`, `definition` (agent slug), `agentConfig` (inline session overrides), `credentials` (re-verified; Telegram webhook re-registered), `scope`, `keyTemplate`, `access`, `limits`, `settings.fromName`, or `status` (`"active"` or `"disabled"`). `kind`, `outboundUrl`, `secret`, `webhookSettings`, and email `settings.address` cannot be changed. |
 | `DELETE /v2/channels/:id` | Delete a channel (`{ deleted, disconnected?, disconnectError? }`). Deletes Telegram's webhook and releases an email channel's address. |
 | `POST /v2/channels/:id/pair` | Issue a new 24-hour single-use pairing code (`201 { code, expiresAt, pairUrl }`) |
 | `GET /v2/channels/:id/events` | Inspect 14-day events and undelivered parts (`?limit=&before=`) |
-| `POST /v2/channels/:id/test` | Test the channel definition on a private conversation (`{ text }`) |
+| `POST /v2/channels/:id/test` | Test the channel's configured agent on a private session (`{ text }`) |
 | `POST /v2/channels/:id/inbound` | Platform webhook URL (Telegram, Slack) or HTTP inbound endpoint (`202` JSON or `?stream=1` SSE) |
 
 ```bash
@@ -302,7 +306,7 @@ curl -s "https://run.camelai.com/v2/channels/$CHANNEL_ID" \
 curl -s -X POST "https://run.camelai.com/v2/channels/$CHANNEL_ID/pair" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 
-# Test the channel definition privately (nothing posts to the platform)
+# Test the channel's agent privately (nothing posts to the platform)
 curl -s -X POST "https://run.camelai.com/v2/channels/$CHANNEL_ID/test" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
@@ -319,5 +323,5 @@ curl -s -X DELETE "https://run.camelai.com/v2/channels/$CHANNEL_ID" \
 
 ## Legacy webhook channels and Discord
 
-- **Legacy `slack-webhook` and `email-webhook`:** camelRun v2's earlier JSON-posting webhook channels remain available as `kind: "slack-webhook"` and `kind: "email-webhook"` (deprecated in favor of native `slack` and `email` adapters). Creating a channel with a bare `kind: "slack"` or `kind: "email"` and no adapter fields (`credentials`, `scope`, `access`, `limits`, `settings`, `keyTemplate`) still creates a legacy JSON-posting channel for compatibility, and the response includes `legacy: true` and a `deprecation` message. Legacy `slack-webhook` channels continue to wait for the run inline, whereas native `slack` channels acknowledge immediately within Slack's 3-second deadline.
+- **Legacy `slack-webhook` and `email-webhook`:** camelRun's earlier v2 JSON-posting webhook channels remain available as `kind: "slack-webhook"` and `kind: "email-webhook"` (deprecated in favor of native `slack` and `email` adapters). Creating a channel with a bare `kind: "slack"` or `kind: "email"` and no adapter fields (`credentials`, `scope`, `access`, `limits`, `settings`, `keyTemplate`) still creates a legacy JSON-posting channel for compatibility, and the response includes `legacy: true` and a `deprecation` message. Legacy `slack-webhook` channels continue to wait for the run inline, whereas native `slack` channels acknowledge immediately within Slack's 3-second deadline.
 - **Discord:** Discord is not a camelRun channel kind. Build and host Discord bots with [camelBot](https://bots.camelai.com) (see the [camelBot documentation](/camelbot/overview)).

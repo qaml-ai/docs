@@ -1,12 +1,12 @@
 ---
-title: 'Migrate from OpenAI Agents SDK or LangGraph to camelRun v2'
+title: 'Migrate from OpenAI Agents SDK or LangGraph to camelRun'
 sidebarTitle: 'Migrate from OpenAI or LangGraph'
-description: 'Map OpenAI Agents SDK and LangGraph concepts to camelRun v2: keyed agents, tools, CamelFS repos, approvals, workflows, and structured output.'
+description: 'Map OpenAI Agents SDK and LangGraph concepts to camelRun: agents, keyed sessions, tools, CamelFS repos, approvals, workflows, and structured output.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/migrating.md)
 
-In the OpenAI Agents SDK and LangGraph, the agent loop runs inside your application process and you operate a session database or checkpointer. In camelRun v2, the model loop, history, compaction, repository state, and pending human inputs persist inside camelRun while your code defines tools and starts runs.
+In the OpenAI Agents SDK and LangGraph, the model loop runs inside your application process and you operate a session database or checkpointer. In camelRun, the model loop, session history, compaction, repository state, and pending human inputs persist inside camelRun while your code defines tools and starts runs.
 
 ## Side-by-side example
 
@@ -27,7 +27,7 @@ const result = await run(agent, "Where is order 42?");
 console.log(result.finalOutput);
 ```
 
-camelRun v2 (`@camelai/run`):
+camelRun (`@camelai/run` 2.0.1; the published TypeScript SDK calls the v2 API for now, where `client.agents.upsert` creates or updates a session by key):
 
 ```ts
 import { CamelRun, defineTool } from "@camelai/run";
@@ -60,35 +60,37 @@ client.close();
 
 For multi-worker servers or serverless functions (where a single process should not hold a tool WebSocket), expose tools via **HTTP webhook tools** (`tools: [{ name, description, parameters, url, headers }]`) or a **signed MCP server** (`mcpServers: [{ name, url, auth: { type: "runtime" } }]`). See [Tools](/camelrun/tools).
 
+In the tables below, endpoints without a v3 equivalent (WebSockets, decisions, workflows, and `camelFS` repos) remain on `/v2` for now. In v2 paths and the published v2 SDK, a session is called an agent.
+
 ## OpenAI Agents SDK mapping
 
-| OpenAI Agents SDK | camelRun v2 |
+| OpenAI Agents SDK | camelRun |
 | --- | --- |
-| `Agent(name, instructions, tools, model)` | `client.agents.upsert(key, { instructions, tools, model })` (`PUT /v2/agents/:key`) |
-| `Runner.run(agent, input)`, `finalOutput` | `agent.run(prompt)` -> `run.text` (`POST /v2/agents/:idOrKey/runs`) |
-| `Runner.run_streamed` | `agent.stream(prompt)` or SSE `GET /v2/agents/:idOrKey/events?after=0&runId=...` |
-| `@function_tool` / `tool()` | `defineTool()` (local WebSocket), HTTP webhook `url`, or `mcpServers` |
-| Sessions (`SQLiteSession`, Redis) | Keyed agents (`PUT /v2/agents/:key`) with automatic compaction and `agent.history()` |
+| `Agent(name, instructions, tools, model)` | `POST /v3/agents` (reusable agent) or `POST /v3/sessions` with overrides (v2 SDK: `client.agents.upsert(key, { instructions, tools, model })`) |
+| `Runner.run(agent, input)`, `finalOutput` | `POST /v3/sessions/:idOrKey/messages` (or `/runs`) -> `run.text` (v2 SDK: `agent.run(prompt)`) |
+| `Runner.run_streamed` | SSE `GET /v3/sessions/:idOrKey/events?after=0&runId=...` (v2 SDK: `agent.stream(prompt)`) |
+| `@function_tool` / `tool()` | `defineTool()` (local WebSocket over v2 `/v2/agents/:idOrKey/ws`), HTTP webhook `url`, or `mcpServers` |
+| Sessions (`SQLiteSession`, Redis) | Keyed sessions (`POST /v3/sessions`) with automatic compaction and `GET /v3/sessions/:idOrKey/history` (v2 SDK: `agent.history()`) |
 | `output_type` | `outputSchema` JSON Schema -> `run.output` (with automatic validation and one repair attempt) |
 | `agent.as_tool()` | `builtins: ["delegate"]` (`delegate`, `spawn_agent`, `send_message`, `wait_agent`) |
-| Tool approval (`needs_approval`) | `requiresApproval: true` on a tool, or signed MCP `agent-runtime/approval`; resume with `agent.answerInput()` |
-| `RunContextWrapper` | `toolIdentity: { subject, context }` on the agent + `actor` on each run, signed into MCP runtime JWTs |
+| Tool approval (`needs_approval`) | `requiresApproval: true` on a tool (with optional `approvalSummary`), or signed MCP `agent-runtime/approval`; resume with `POST /v3/sessions/:idOrKey/inputs/:inputId` (v2 SDK: `agent.answerInput()`) |
+| `RunContextWrapper` | `toolIdentity: { subject, context }` on the session + `actor` on each run, signed into MCP runtime JWTs |
 | `WebSearchTool` | `builtins: ["web_search", "web_fetch"]` |
 | `CodeInterpreterTool` | `builtins: ["codemode"]` (QuickJS sandbox) and `builtins: ["bash"]` (persistent Linux container over `/workspace`) |
-| `MCPServerStreamableHttp` | `mcpServers` on an agent or definition |
-| `max_turns` | `maxSteps` (`1..100`, default `25`) plus `spendLimitUsd` per agent and per run |
-| Handoffs | Not built-in: use `builtins: ["delegate"]` or route between keyed agents using `POST /v2/decisions` |
+| `MCPServerStreamableHttp` | `mcpServers` on an agent or session |
+| `max_turns` | `maxSteps` (`1..100`, default `25`) plus `spendLimitUsd` per agent/session and per run |
+| Handoffs | Set `handoffTools` on an agent or session to end a run on handoff (`handedOff: true`, `handoff: { tool, callId, at }`), use `builtins: ["delegate"]` for child sessions, or route between sessions with `POST /v2/decisions` (v2 endpoint) |
 
 ## LangGraph mapping
 
-| LangGraph | camelRun v2 |
+| LangGraph | camelRun |
 | --- | --- |
-| `create_react_agent` | `client.agents.upsert(key, { model, instructions, tools, builtins })` |
-| Checkpointer + `thread_id` | Agent key (for example `thread-${threadId}`) |
-| `graph.get_state(config)` | `GET /v2/agents/:idOrKey` and `GET /v2/agents/:idOrKey/history` |
-| `interrupt()` / `Command(resume=...)` | `ask_human`, `requiresApproval: true`, or MCP `elicitation/create` -> `POST /v2/agents/:idOrKey/inputs/:inputId` |
-| `graph.stream(..., stream_mode="messages")` | `agent.stream(prompt)` / SSE `GET /v2/agents/:idOrKey/events` |
-| `with_structured_output` | `outputSchema` on `POST /v2/agents/:idOrKey/runs` or `POST /v2/runs` |
-| Custom `StateGraph` / durable multi-step flow | [Replay workflows](/camelrun/workflows) (`POST /v2/agents/:idOrKey/workflows` with `wf.agent`, `wf.parallel`, `wf.bash`, `wf.step`) |
-| Long-term `Store` | CamelFS repositories (`/v2/repos`) and [dreaming](/camelrun/schedules#dreaming-memory-consolidation) (`/workspace/MEMORY.md`) |
-| Time travel (`get_state_history`) | `agent.fork({ key, atSeq })` (`POST /v2/agents/:idOrKey/fork`), which forks both conversation history and the CamelFS repository |
+| `create_react_agent` | `POST /v3/agents` + `POST /v3/sessions` (v2 SDK: `client.agents.upsert(key, { model, instructions, tools, builtins })`) |
+| Checkpointer + `thread_id` | Session key (for example `thread-${threadId}`) |
+| `graph.get_state(config)` | `GET /v3/sessions/:idOrKey` and `GET /v3/sessions/:idOrKey/history` |
+| `interrupt()` / `Command(resume=...)` | `ask_human`, `requiresApproval: true`, or MCP `elicitation/create` -> `POST /v3/sessions/:idOrKey/inputs/:inputId` |
+| `graph.stream(..., stream_mode="messages")` | SSE `GET /v3/sessions/:idOrKey/events` (v2 SDK: `agent.stream(prompt)`) |
+| `with_structured_output` | `outputSchema` on `POST /v3/sessions/:idOrKey/runs` or stateless `POST /v3/runs` |
+| Custom `StateGraph` / durable multi-step flow | [Replay workflows](/camelrun/workflows) (`POST /v2/agents/:idOrKey/workflows`, v2 endpoint, with `wf.agent`, `wf.parallel`, `wf.bash`, `wf.step`) |
+| Long-term `Store` | `camelFS` repositories (`/v2/repos`, v2 endpoints) and [dreaming](/camelrun/schedules#dreaming-memory-consolidation) (`/workspace/MEMORY.md`) |
+| Time travel (`get_state_history`) | `POST /v3/sessions/:idOrKey/fork` (v2 SDK: `agent.fork({ key, atSeq })`), which forks both conversation history and the `camelFS` repository |

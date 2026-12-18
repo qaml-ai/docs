@@ -1,16 +1,18 @@
 ---
-title: 'camelRun v2 concepts: durable agents, runs, camelFS, and tools'
+title: 'camelRun concepts: agents, sessions, runs, camelFS, and tools'
 sidebarTitle: 'Concepts'
-description: 'How camelRun v2 works: durable keyed agents, camelFS repos and Linux containers, runs, queue and steer modes, compaction, dreaming, forking, and tools.'
+description: 'How camelRun works: agents, durable sessions, runs, steps, camelFS repos, Linux containers, queue and steer modes, compaction, dreaming, and forking.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/concepts.md)
 
-camelRun v2 is built around two primitives: **durable keyed agents** (`AgentDO`) and **Git-backed repositories with Linux containers** (`camelFS`). Every piece of agent state (configuration, conversation history, compactions, runs, pending inputs, schedules, workflow step caches, and voice sessions) persists in camelRun rather than your application process.
+camelRun is built around reusable **agents**, durable keyed **sessions**, and Git-backed repositories with Linux containers (**`camelFS`**). An **agent** holds reusable instructions, a model, tools, and defaults. A **session** keeps the settings, conversation history, compactions, runs, pending inputs, schedules, workflow step caches, and voice state for one person or job. Each prompt starts a **run** made up of model and tool **steps**, all persisted in camelRun rather than your application process.
 
-## Durable keyed agents
+## Agents and durable sessions
 
-You address an agent by its **key** (your own identifier such as `user-123` or `thread-9f2c`) or its generated **id** (`agt_...`).
+Create a reusable agent at `POST /v3/agents`, then open a session at `POST /v3/sessions` with an optional **key** (your own identifier such as `user-123` or `thread-9f2c`), an `agent` ID or slug, and any per-session overrides. Address an existing session by its `key` or generated `id` (`agt_...`).
+
+With the published TypeScript SDK (`@camelai/run` 2.0.1), which calls the v2 API where a session is called an agent, you create or update a session with `client.agents.upsert`:
 
 ```ts
 const agent = await client.agents.upsert("user-123", {
@@ -24,27 +26,31 @@ const agent = await client.agents.upsert("user-123", {
 });
 ```
 
-- `PUT /v2/agents/:key` creates the agent on first call (`201`) and updates its configuration on subsequent calls (`200`), preserving conversation history.
-- You can pass `prompt` directly in `PUT /v2/agents/:key` to create or update the agent and kick off its first run in a single HTTP round-trip.
-- Each agent receives a scoped `agentToken` (`agt_tok_<tenantId>.<agentId>.<secret>`). That token can run, stream, read history, and answer non-signed inputs on that single agent, and returns `403` on deletion or config changes.
-- camelRun accepts and stores `idleTtlSeconds` for v1 compatibility. It has no effect in v2. Idle agents never expire. camelRun keeps the agent and its committed `/workspace` files regardless of inactivity. Pending human inputs expire after 14 days by default.
-- Deleting an agent (`DELETE /v2/agents/:idOrKey`) cancels in-flight work, destroys its Durable Object state, and frees the key.
+Key session lifecycle rules in the v3 API:
+
+- `POST /v3/sessions` creates a session from `agent` (ID or slug) and snapshots its defaults at creation. Editing the agent changes defaults for future sessions only. Omit `agent` to create a separate **Untitled agent** automatically.
+- Use a stable `key` or send the same `Idempotency-Key` header when retrying `POST /v3/sessions`. A retry returns the existing session without creating a second Untitled agent. If creation is still in progress, wait for `Retry-After` on `409 session_creation_pending`; reusing a key with different settings returns `409 idempotency_conflict`.
+- Each session records its agent with `agent` (slug), `agentId` (stable `agent_...` ID), `agentName` (display name), and `agentRevision`. Use `agentId` for identity checks, because slugs can be reused after deletion.
+- Authorized creation returns a scoped `sessionToken` (`agt_tok_<tenantId>.<sessionId>.<secret>`). Keep it private; retries do not issue a new token. A session token can read, run, stream, and answer standard inputs for that single session, and cannot manage agents, access sibling sessions, delete the session, or modify its settings.
+- Session creation, lists, and detail report `state`: `active` (a run or workflow is executing), `waiting` (a person or client must answer an input or approval), `queued` (a run has not started yet), `idle` (no open work), or `deleting` (deletion is in progress). Session detail also includes runtime `status` (`running` or `idle`) when available.
+- Idle sessions never expire (`idleTtlSeconds` is accepted for legacy compatibility and has no effect). camelRun keeps the session and its committed `/workspace` files regardless of inactivity. Pending human inputs expire after 14 days by default.
+- `DELETE /v3/sessions/:idOrKey` cancels in-flight work, starts deletion (`state: "deleting"`), frees the key, and returns `{ sessionId, statusUrl, status }`. Poll `GET /v3/sessions/:idOrKey/deletion` (or `statusUrl`) to track completion. Pass `?keepRepo=true` to keep the repository.
 
 ## `camelFS` repositories and Linux containers
 
-Mutable v1 volumes and multi-path mounts are replaced in v2 by **`camelFS`**, a content-addressed Git-like repository service (`/v2/repos`):
+camelRun stores workspace files in **`camelFS`**, a content-addressed Git-like repository service (repository endpoints stay on `/v2/repos` for now):
 
-- An agent binds to at most one repository (`repoId`) and branch (`branch`, default `refs/heads/main`). If you omit `repoId` and enable file or bash tools, camelRun provisions a repository automatically (or you can call `PUT /v2/agents/:idOrKey/repo`).
-- Inside the agent's Linux container (`builtins: ["bash"]`, with Node 24, Python 3, git, and ripgrep), the bound repository is mounted at `/workspace` with a persistent bash shell. Containers pre-warm for free at run start, and every command commits changed files atomically back to the branch.
-- File tools (`builtins: ["files"]`) and the `/v2/repos/:repoId/*` API read and write commits directly. When a container is active for the same agent, `camelFS` applies API/tool file writes directly into the live `/workspace` and commits the new tree without conflicts.
+- A session binds to at most one repository (`repoId`) and branch (`branch`, default `refs/heads/main`). If you omit `repoId` and enable file or bash tools, camelRun provisions a repository automatically (or you can call `PUT /v3/sessions/:idOrKey/repo`).
+- Inside the session's Linux container (`builtins: ["bash"]`, with Node 24, Python 3, git, and ripgrep), the bound repository is mounted at `/workspace` with a persistent bash shell. Containers pre-warm for free at run start, and every command commits changed files atomically back to the branch.
+- File tools (`builtins: ["files"]`) and the `/v2/repos/:repoId/*` API (v2 endpoints) read and write commits directly. When a container is active for the same session, `camelFS` applies API/tool file writes directly into the live `/workspace` and commits the new tree without conflicts.
 
 See [Files and CamelFS](/camelrun/files).
 
 ## Runs, queueing, and steering
 
-Sending a prompt to `POST /v2/agents/:idOrKey/runs` creates a **run** (`RunRecord`) with status `queued`, `running`, `input_required`, `completed`, `failed`, or `cancelled`.
+Sending a prompt to `POST /v3/sessions/:idOrKey/messages` (or `POST /v3/sessions/:idOrKey/runs`) creates a **run** with `id`, `sessionId`, and `status` (`queued`, `running`, `input_required`, `completed`, `failed`, or `cancelled`). Model and tool steps for a run are exposed as `calls` on `GET /v3/sessions/:idOrKey/runs/:runId/calls` (or `GET /v3/runs/:runId/calls`).
 
-An agent executes one active run at a time. You control what happens when a new prompt arrives while a run is active:
+A session executes one active run at a time. You control what happens when a new prompt arrives while a run is active:
 
 | Setting | Behavior |
 | --- | --- |
@@ -55,59 +61,61 @@ Key rules for steering and queueing:
 
 - **Spend limits require queueing**: A run that specifies `spendLimitUsd` must use `whileRunning: "queue"`. Passing `spendLimitUsd` with `whileRunning: "steer"` returns `400 invalid_spend_limit`. Steering an active run keeps the active run's existing spend limit.
 - **Attachments require queueing**: Runs with `files` attachments must use `whileRunning: "queue"` and a configured repository.
-- **Actor isolation**: If you pass `actor` (requires a tenant API key), a steer from a different `actor` than the active run queues as its own run instead of steering.
+- **Person (`actor`) isolation**: If you pass `actor` (requires a tenant API key), a steer from a different person (`actor`) than the active run queues as its own run instead of steering.
 - **Batch queue mode**: Configuring `queue: { mode: "batch", windowMs: 1500 }` merges consecutive queued prompts arriving within `windowMs` into a single turn (follower runs record `batchedInto`). Runs with a per-run `spendLimitUsd` or an `actor` always execute individually, even in batch mode.
 
 ### Waiting, polling, and aborting
 
-- `wait: true` (default) waits for the run to settle before returning. Pass `wait: false` (or call `agent.submit()`) to return the `queued` run immediately and follow it over SSE (`GET /v2/agents/:idOrKey/events`) or poll `GET /v2/agents/:idOrKey/runs/:runId`.
-- Pass `idempotencyKey` to make retries safe. Look up a run by key at `GET /v2/agents/:idOrKey/runs/:key?by=idempotency-key` (`agent.getRunByKey(key)`).
-- `POST /v2/agents/:idOrKey/abort` (`agent.abort()`) aborts the active run and cancels queued runs. Pass `{ keepQueued: true }` to abort only the active run and let queued runs proceed.
+- `wait: true` (default) waits for the run to settle before returning. Pass `wait: false` (or call `agent.submit()` in the v2 SDK) to return the `queued` run immediately and follow it over SSE (`GET /v3/sessions/:idOrKey/events`) or poll `GET /v3/sessions/:idOrKey/runs/:runId` (or `GET /v3/runs/:runId`).
+- Pass `idempotencyKey` in the JSON body to make retries safe. Look up a run by key at `GET /v3/sessions/:idOrKey/runs/:key?by=idempotency-key` (`agent.getRunByKey(key)` in the v2 SDK).
+- `POST /v3/sessions/:idOrKey/abort` (`agent.abort()` in the v2 SDK) aborts the active run and cancels queued runs. Pass `{ keepQueued: true }` to abort only the active run and let queued runs proceed, or `{ supersedeInputs: true }` to clear pending inputs.
 
 ## Compaction, context reset, and dreaming
 
 ### Automatic and manual compaction
 
-As conversation history grows toward the model's context window, camelRun compacts older messages into a summary while preserving the full raw message log in `GET /v2/agents/:idOrKey/history`.
+As conversation history grows toward the model's context window, camelRun compacts older messages into a summary while preserving the full raw message log in `GET /v3/sessions/:idOrKey/history`.
 
-- Trigger compaction manually with `POST /v2/agents/:idOrKey/compact` (`agent.compact({ summary?, keepLast? })`).
-- Reset the model's active context with `POST /v2/agents/:idOrKey/reset-context` (`agent.resetContext({ summary?, keepLast? })`). With `keepLast: 0` and no `summary`, messages and compactions are cleared; otherwise a new compaction boundary is recorded at the cutoff.
+- Trigger compaction manually with `POST /v3/sessions/:idOrKey/compact` (`agent.compact({ summary?, keepLast? })` in the v2 SDK).
+- Reset the model's active context with `POST /v3/sessions/:idOrKey/reset-context` (`agent.resetContext({ summary?, keepLast? })` in the v2 SDK). With `keepLast: 0` and no `summary`, messages and compactions are cleared; otherwise a new compaction boundary is recorded at the cutoff.
 
 ### Dreaming (memory consolidation)
 
-When `dreaming: { enabled: true, idleSeconds: 3600 }` is configured on an agent, camelRun runs a background memory-consolidation pass after the agent has been idle for `idleSeconds`, summarizing recent work into `/workspace/MEMORY.md` in the agent's repository and emitting `dream_completed`. You can also trigger it on demand with `POST /v2/agents/:idOrKey/dream` (`agent.dream()`).
+When `dreaming: { enabled: true, idleSeconds: 3600 }` is configured on an agent or session, camelRun runs a background memory-consolidation pass after the session has been idle for `idleSeconds`, summarizing recent work into `/workspace/MEMORY.md` in the session's repository and emitting `dream_completed`. You can also trigger it on demand with `POST /v3/sessions/:idOrKey/dream` (`agent.dream()` in the v2 SDK).
 
 ## Forking
 
-`POST /v2/agents/:idOrKey/fork` (`agent.fork({ key?, atSeq? })`) creates a new independent agent from an existing one:
+`POST /v3/sessions/:idOrKey/fork` (`agent.fork({ key?, atSeq? })` in the v2 SDK) creates a new independent session from an existing one:
 
-- Copies the source agent's configuration, messages up to `atSeq` (or the latest sequence), and applicable compaction summary.
-- Forks the source agent's CamelFS repository lineage so the forked agent gets its own independent repo and commit history sharing underlying content-addressed objects.
-- Returns `{ id, key, agentToken, repoId, lineage, branch, commit, forkedFrom: { agentId, atSeq } }`.
+- Copies the source session's configuration, messages up to `atSeq` (or the latest sequence), and applicable compaction summary. Accepts optional `key`, `atSeq`, `atCommit`, `forkRepo`, and `instructions`.
+- Forks the source session's `camelFS` repository lineage (unless `forkRepo: false`) so the forked session gets its own independent repo and commit history sharing underlying content-addressed objects.
+- Returns the new session's ID, key, repository metadata, and fork source metadata (see the [API reference](/camelrun/api) for the response shape).
 
 ## Where tools run
 
+In v2 paths (such as the WebSocket endpoint below), a session is called an agent.
+
 | Mechanism | How you configure it | Best for |
 | --- | --- | --- |
-| **Local WebSocket tools** | Pass `defineTool({ name, description, parameters, execute })` in `tools` | Long-lived servers or local scripts where tools run in your process over `/v2/agents/:idOrKey/ws` |
+| **Local WebSocket tools** | Pass `defineTool({ name, description, parameters, execute })` in `tools` | Long-lived servers or local scripts where tools run in your process over `/v2/agents/:idOrKey/ws` (v2 endpoint) |
 | **HTTP webhook tools** | Pass `{ name, description, parameters, url, headers?, requiresApproval? }` in `tools` | Stateless HTTP endpoints, serverless functions, and multi-worker backends |
 | **Remote MCP servers** | Pass `mcpServers: [{ name, url, headers?, auth?, audience?, allowTools? }]` | Third-party MCP servers or your own signed tool servers using runtime JWTs (`auth: { type: "runtime" }`) |
-| **Built-in suites** | Pass `builtins: ["files", "images", "browser", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human", "skills", "tool_search"]` | Ready-made workspace files, SVG rendering, browser automation, Linux `bash` containers, QuickJS codemode, sub-agents, replay workflows, web access, human input, and skills |
+| **Built-in suites** | Pass `builtins: ["files", "images", "browser", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human", "skills", "tool_search"]` | Ready-made workspace files, SVG rendering, browser automation, Linux `bash` containers, QuickJS codemode, child sessions, replay workflows, web access, human input, and skills |
 
 See [Tools](/camelrun/tools) for full details and schemas.
 
 ## People in the loop
 
-A run pauses with `status: "input_required"` whenever:
+A run pauses with `status: "input_required"` (and the session's `state` becomes `waiting`) whenever:
 
 - The model calls `ask_human` (`builtins: ["human"]`).
-- The model calls a custom tool configured with `requiresApproval: true`.
+- The model calls a custom tool configured with `requiresApproval: true` (with an optional `approvalSummary` template).
 - A signed MCP server (`auth: { type: "runtime" }`) returns `resultType: "input_required"` requesting `agent-runtime/approval` or `elicitation/create` (`form` or `url` mode).
 
-Inspect pending inputs with `GET /v2/agents/:idOrKey/inputs` and resume the run with `POST /v2/agents/:idOrKey/inputs/:inputId` (`agent.answerInput(inputId, { approved, answer, wait, actor })`). See [Human input](/camelrun/human-input).
+Inspect pending inputs with `GET /v3/sessions/:idOrKey/inputs` and resume the run with `POST /v3/sessions/:idOrKey/inputs/:inputId` (`agent.answerInput(inputId, { approved, answer, wait, actor })` in the v2 SDK). See [Human input](/camelrun/human-input).
 
-## Definitions, schedules, and stateless runs
+## Agents, schedules, and stateless runs
 
-- **Definitions** (`PUT /v2/definitions/:slug`): Reusable agent configurations referenced by `definition: "<slug>"` when upserting agents or creating channels. See [Definitions](/camelrun/definitions).
-- **Schedules** (`POST /v2/agents/:idOrKey/schedules`): Recurring wake-ups via `intervalSeconds` or `cronExpr`. See [Schedules and dreaming](/camelrun/schedules).
-- **Stateless runs and decisions**: One-shot calls at `POST /v2/runs` and classification at `POST /v2/decisions` without persisting an agent. See [Stateless runs and decisions](/camelrun/stateless-runs).
+- **Agents** (`POST /v3/agents`): Reusable templates referenced by `agent: "<idOrSlug>"` when creating sessions (or by `definition: "<slug>"` on v2 channel endpoints). See [Agents](/camelrun/agents).
+- **Schedules** (`POST /v3/sessions/:idOrKey/schedules`): Recurring wake-ups via `intervalSeconds` or `cron`. See [Schedules and dreaming](/camelrun/schedules).
+- **Stateless runs and decisions**: One-shot calls at `POST /v3/runs` and classification at `POST /v2/decisions` (v2 endpoint) without creating a session. See [Stateless runs and decisions](/camelrun/stateless-runs).

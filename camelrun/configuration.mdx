@@ -1,12 +1,12 @@
 ---
-title: 'Self-hosted camelRun v2 configuration reference'
+title: 'Self-hosted camelRun configuration reference'
 sidebarTitle: 'Configuration'
-description: 'Cloudflare Worker bindings, Durable Objects, Containers, secrets, and environment variables for self-hosting camelRun v2.'
+description: 'Cloudflare Worker bindings, Durable Objects, Containers, secrets, and environment variables for self-hosting camelRun.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/configuration.md)
 
-This page lists the runtime bindings, secrets, and environment variables read by the camelRun v2 Worker (`v2/worker/src/types.ts` and `v2/worker/wrangler.production.jsonc`).
+This page lists the runtime bindings, secrets, and environment variables read by the camelRun API Worker (`v2/worker/src/types.ts` and `v2/worker/wrangler.production.jsonc`). Binding, Durable Object class, and environment variable names stay unchanged; in the tables below, `AGENT_DO` (`AgentDO`) stores per-session state.
 
 ## Cloudflare Worker bindings
 
@@ -14,10 +14,10 @@ Configured in `v2/worker/wrangler.production.jsonc` (or your own Wrangler config
 
 | Binding | Type | Purpose |
 | --- | --- | --- |
-| `TENANT_DO` | Durable Object (`TenantDO`, SQLite) | Per-tenant store for API keys, sealed provider keys, credit ledger, usage, definitions, skills, agent index, repos, channels, webhooks, and rate buckets |
-| `AGENT_DO` | Durable Object (`AgentDO`, SQLite) | Per-agent store for config, messages, compactions, runs, events, inputs, schedules, workflows, and voice sessions |
+| `TENANT_DO` | Durable Object (`TenantDO`, SQLite) | Per-tenant store for API keys, sealed provider keys, credit ledger, usage, agents, skills, session index, repos, channels, webhooks, and rate buckets |
+| `AGENT_DO` | Durable Object (`AgentDO`, SQLite) | Per-session store for config, messages, compactions, runs, events, inputs, schedules, workflows, and realtime voice sessions |
 | `CAMELFS_LINEAGE_DO` | Durable Object (`CamelfsLineageDO`, SQLite) | Content-addressed `camelFS` commits and trees with R2 blob outbox |
-| `CAMELFS_CONTAINER_DO` | Durable Object + Container (`CamelfsContainerDO`, SQLite) | Manages each agent's Linux container (`v2/camelfsd/Dockerfile.cf-container`, Node 24, Python 3, git, ripgrep) for `bash` execution at `/workspace` |
+| `CAMELFS_CONTAINER_DO` | Durable Object + Container (`CamelfsContainerDO`, SQLite) | Manages each session's Linux container (`v2/camelfsd/Dockerfile.cf-container`, Node 24, Python 3, git, ripgrep) for `bash` execution at `/workspace` |
 | `CODEMODE_SANDBOX` | Cross-script Durable Object (`CodemodeSandbox`) | QuickJS sandbox for `builtins: ["codemode"]` (`v2/codemode-sandbox`) |
 | `VOICE_CALL_DO` | Durable Object (`VoiceCallDO`, SQLite) | Optional Durable Object for managed realtime voice calls (`/v2/voice/calls`) |
 | `CHANNEL_DO` | Durable Object (`ChannelDO`, SQLite) | Per-channel state for Telegram, Slack, email, and HTTP channels (webhook verification, 7-day deduplication, pairing, access control, rate limits, ordered outbox, and 14-day event log; migration `channels-v1`). Without it, adapter channels return `503 channels_unavailable`. |
@@ -28,7 +28,7 @@ Configured in `v2/worker/wrangler.production.jsonc` (or your own Wrangler config
 | `EVENTS_QUEUE` | Queue producer & consumer | Async webhook and channel reply delivery |
 | `BROWSER` | Cloudflare Browser Rendering | Backs `builtins: ["browser"]` (Kitesurf default, Chromium optional); replaceable via `BrowserShim` in `v2/self-host/` |
 | `AI` | Workers AI | Backs Cloudflare Web Search (`web_search`) through AI Gateway and Workers AI decision models; replaceable via `AiShim` in `v2/self-host/` |
-| `IMAGES` | Cloudflare Images | Scales down oversized image attachments before model calls |
+| `IMAGES` | Cloudflare Images | Scales down oversized image attachments before model steps |
 | `SVG_RENDERER` | Service Fetcher | Worker service binding (`v2/svg-renderer`) backing `POST /v2/images/render` and `render_image` |
 | `ANALYTICS` | Workers Analytics Engine | Optional run and lifecycle analytics dataset |
 
@@ -40,15 +40,15 @@ Store secrets with `wrangler secret put` or `--secrets-file` (kept outside versi
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `ADMIN_SECRET` | Yes | Shared secret checked in `X-Admin-Key` for `POST /v2/tenants`, `POST /v2/billing/credits`, and operator routes |
-| `VAULT_SECRET` | Yes | Master secret used to derive the AES-GCM key sealing provider keys, agent tokens, webhook secrets, and channel secrets |
+| `ADMIN_SECRET` | Yes | Shared secret checked in `X-Admin-Key` for `POST /v2/tenants`, `POST /v2/billing/credits`, and operator routes (v2 API) |
+| `VAULT_SECRET` | Yes | Master secret used to derive the AES-GCM key sealing provider keys, session tokens, webhook secrets, and channel secrets |
 | `TOOL_IDENTITY_ISSUER` | For signed MCP | Issuer URL placed in `iss` of runtime tool JWTs (for example `https://run.camelai.com/v2`) |
 | `TOOL_IDENTITY_PRIVATE_JWK` | For signed MCP | JSON Ed25519 private JWK (`kty: "OKP"`, `crv: "Ed25519"`, `x`, `d`, `kid`). Public half is served at `GET /v2/.well-known/jwks.json` |
 | `CAMELFS_BACKEND` | Production | Set to `"cloudflare"` to use native `CamelfsLineageDO`, `CamelfsContainerDO`, and `CAMELFS_BUCKET` |
 | `CAMELFS_CONTAINER_INSTANCE` | Production | Cloudflare Container instance type (production uses `"standard-1"`) |
-| `CAMELFS_VM_PREWARM` | Optional | Set to `"off"` to disable free container pre-warming at run start for `bash` agents |
+| `CAMELFS_VM_PREWARM` | Optional | Set to `"off"` to disable free container pre-warming at run start for sessions using `bash` |
 | `CAMELFS_VM_IDLE_TIMEOUT_S` | Optional | Base idle time after the last command, used by default for new and unfunded accounts (60 seconds) |
-| `CAMELFS_VM_ACTIVE_IDLE_TIMEOUT_S` | Optional | Default for funded, staff and operator accounts (300 seconds). On any account, `sandbox.idleTimeoutSeconds` overrides the account default (60–540 seconds at the default size, less at larger sizes). |
+| `CAMELFS_VM_ACTIVE_IDLE_TIMEOUT_S` | Optional | Default for funded, staff and operator accounts (300 seconds). On any account, `sandbox.idleTimeoutSeconds` overrides the account default (60 to 540 seconds at the default size, less at larger sizes). |
 | `SIGNUP_MODE` | Optional | Self-serve signup mode: `"open"` (default), `"oauth_only"`, or `"invite"` |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Optional | Stripe credentials for prepaid credit checkout (`/v2/billing/checkout`) and webhooks |
 | `STRIPE_MODE` / `STRIPE_BILLING_URL` | Optional | `"test"` or `"live"`, plus console billing return URL |
@@ -57,7 +57,7 @@ Store secrets with `wrangler secret put` or `--secrets-file` (kept outside versi
 
 | Variable | Description |
 | --- | --- |
-| `DEFAULT_MODEL` | Default model ID when an agent or run omits `model` or passes `camelrun/default` (code fallback: `azure/gpt-6.1-terra`) |
+| `DEFAULT_MODEL` | Default model ID when an agent, session, or run omits `model` or passes `camelrun/default` (code fallback: `azure/gpt-6.1-terra`) |
 | `AZURE_OPENAI_SOL_ENDPOINT` / `AZURE_OPENAI_SOL_API_KEY` | Azure OpenAI endpoint and key serving `azure/gpt-6.1-terra` and `azure/gpt-6.2-sol` |
 | `AZURE_OPENAI_LUNA_ENDPOINT` / `AZURE_OPENAI_LUNA_API_KEY` | Azure OpenAI endpoint and key serving `azure/gpt-6-luna` |
 | `OPENAI_API_KEY` | Platform OpenAI API key (models, transcription, speech, images, moderation, realtime voice) |

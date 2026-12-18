@@ -1,43 +1,45 @@
 ---
-title: 'camelRun v2 production checklist for AI agent apps'
+title: 'camelRun production checklist for agents and sessions'
 sidebarTitle: 'Production checklist'
-description: 'Operational checklist before shipping a camelRun v2 app: keys and tokens, spendLimitUsd, idempotency, signed MCP tools, webhooks, and CamelFS.'
+description: 'Operational checklist before shipping a camelRun app: keys and session tokens, spendLimitUsd, idempotency, signed MCP tools, webhooks, and CamelFS.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/production.md)
 
-Review these checks before launching an application backed by camelRun v2.
+Review these checks before launching an application backed by camelRun. Endpoints without a v3 equivalent (tokens, JWKS, WebSockets, and `camelFS` repositories) remain on `/v2` for now. In v2 paths a session is called an agent.
 
 ## Keys, tokens, and identity
 
 - **Keep tenant keys (`cr_live_...`) on your server.** Never ship a tenant API key to browsers or mobile clients.
-- **Create separate API tokens per service or environment** with `POST /v2/tokens` so you can revoke one service (`DELETE /v2/tokens/:id`) without rotating others.
-- **Use scoped agent tokens (`agt_tok_...`) carefully.** An agent token can run, stream, and read history for that single agent, and cannot delete it or answer signed MCP inputs or actor-bound inputs.
-- **Verify signed MCP JWTs properly.** For MCP servers with `auth: { type: "runtime" }`, verify the Ed25519 signature against `GET /v2/.well-known/jwks.json`, check `iss`, `aud`, `tenant`, `agent`, `sub`, `ctx`, and `act`, and enforce your own authorization checks before mutating data.
-- **Never trust model arguments for tenant or user IDs.** Always read user identity from the verified runtime JWT (`sub`, `act`, `ctx`), never from tool input parameters.
+- **Create separate API tokens per service or environment** with `POST /v2/tokens` so you can revoke one service (`DELETE /v2/tokens/:id`) without rotating others (token management endpoints stay on v2 for now).
+- **Use scoped session tokens (`agt_tok_...`) carefully.** A session token (`sessionToken`, returned only on session creation) can run, stream, read history, and answer standard inputs for that single session. It cannot manage agents, access sibling sessions, delete the session, query team data, or answer signed MCP inputs or actor-bound inputs.
+- **Verify signed MCP JWTs properly.** For MCP servers with `auth: { type: "runtime" }`, verify the Ed25519 signature against `GET /v2/.well-known/jwks.json` (v2 endpoint), check `iss`, `aud`, `tenant`, `agent`, `sub`, `ctx`, and `act`, and enforce your own authorization checks before mutating data. Existing JWT claim names (`agent` for the session, `definition` for the agent slug) stay unchanged.
+- **Never trust model arguments for tenant or person IDs.** Always read person identity from the verified runtime JWT (`sub`, `act`, `ctx`), never from tool input parameters.
 
 ## Runs, retries, and spend protection
 
-- **Always pass `idempotencyKey` on `POST /v2/agents/:idOrKey/runs`.** Retrying a timed-out HTTP request with the same key returns the existing run instead of double-billing or duplicating turns.
-- **Set both agent-level and per-run `spendLimitUsd`.** Remember that per-run `spendLimitUsd` requires `whileRunning: "queue"` (never `"steer"`).
-- **Use `PATCH /v2/agents/:idOrKey/model` and `PATCH /v2/agents/:idOrKey/spend-limit`** for compare-and-swap updates when switching models or budgets on live agents.
-- **Pass `actor` on multi-user runs.** This binds pending inputs to that actor (`403 input_actor_mismatch` for anyone else) and includes `act` in signed MCP tool JWTs.
-- **Monitor `busyAgents` and balance.** Poll `GET /v2/me` or `GET /v2/billing` and alert before reaching `concurrencyLimit` or low `balanceUsd`.
+- **Always pass `idempotencyKey` on `POST /v3/sessions/:idOrKey/messages` (or `/runs`) and a stable `key` or `Idempotency-Key` header on `POST /v3/sessions`.** Retrying a timed-out HTTP request with the same key returns the existing session or run instead of double-billing or duplicating turns.
+- **Set both agent/session-level and per-run `spendLimitUsd`.** Remember that per-run `spendLimitUsd` requires `whileRunning: "queue"` (never `"steer"`).
+- **Use `PATCH /v3/sessions/:idOrKey/model` and `PATCH /v3/sessions/:idOrKey/spend-limit`** for compare-and-swap updates when switching models or budgets on idle sessions.
+- **Pass `actor` on multi-person runs.** This binds pending inputs to that person (`403 input_actor_mismatch` for anyone else) and includes `act` in signed MCP tool JWTs.
+- **Monitor `busySessions`, limits, and balance.** Poll `GET /v3/me` (`busySessions.active`, `limit`, `queued`), `GET /v3/limits` (`concurrentSessions`, `rateLimitRpm`), or `GET /v3/billing?detail=false` and alert before reaching concurrency limits or low balance.
 
 ## Tools and deployment topology
 
-- **Prefer HTTP webhook tools or signed MCP servers in production web apps.** Local WebSocket tools (`defineTool`) require a live process connected to `/v2/agents/:idOrKey/ws` and time out after 30 seconds. HTTP webhook tools and MCP servers survive rolling deploys, autoscaling, and scheduled wake-ups.
+- **Prefer HTTP webhook tools or signed MCP servers in production web apps.** Local WebSocket tools (`defineTool` in the v2 SDK) require a live process connected to `/v2/agents/:idOrKey/ws` (v2 endpoint) and time out after 30 seconds. HTTP webhook tools and MCP servers survive rolling deploys, autoscaling, and scheduled wake-ups.
 - **Handle tool idempotency.** Signed MCP `tools/call` requests include `_meta["agent-runtime/idempotencyKey"]` which stays identical across human-approval resumes. Key side effects (payments, emails, deploys) by it.
-- **Configure `requiresApproval: true` or MCP `agent-runtime/approval`** on destructive actions.
+- **Configure `requiresApproval: true` or MCP `agent-runtime/approval`** on destructive actions. If you also configure `approvalSummary`, still inspect the actual tool arguments before approving because summaries can come from the model.
 
 ## Files and CamelFS
 
+Repository endpoints stay on `/v2/repos` for now.
+
 - **Use `expectedCommit` on concurrent `POST /v2/repos/:repoId/write` calls** to avoid clobbering edits.
-- **Pin attachments by commit.** Always write user uploads with `POST /v2/repos/:repoId/write` and pass `{ path, commit, contentType }` in `files`.
-- **Use `repo_checkpoint` or record commit SHAs** before risky agent runs so you can roll back with `POST /v2/repos/:repoId/restore`.
+- **Pin attachments by commit.** Always write uploaded files with `POST /v2/repos/:repoId/write` and pass `{ path, commit, contentType }` in `files`.
+- **Use `repo_checkpoint` or record commit SHAs** before risky runs so you can roll back with `POST /v2/repos/:repoId/restore`.
 
 ## Webhooks and streaming
 
-- **Verify `X-CamelRun-Signature` on every webhook.** Check both the HMAC-SHA256 digest over `${timestamp}.${rawBody}` and timestamp freshness before processing. See [Webhooks](/camelrun/webhooks).
-- **Use `Last-Event-ID` or `?after=<seq>&follow=1` on SSE reconnects** so browser or backend consumers resume cleanly when a stream closes on deploy or idle disconnect.
-- **Treat `RunRecord` as the source of truth.** Use SSE events for live progress UI, and read `GET /v2/agents/:idOrKey/runs/:runId` or `run.completed` webhooks for durable state transitions.
+- **Verify `X-CamelRun-Signature` on every webhook.** Check both the HMAC-SHA256 digest over `${timestamp}.${rawBody}` and timestamp freshness before processing. Register subscriptions at `POST /v3/webhooks` (defaults to the v3 delivery schema). See [Webhooks](/camelrun/webhooks).
+- **Use `Last-Event-ID` or `?after=<seq>&follow=1` on SSE reconnects** (`GET /v3/sessions/:idOrKey/events`) so browser or backend consumers resume cleanly when a stream closes on deploy, idle disconnect, or after the four-minute lease.
+- **Treat the run record as the source of truth.** Use SSE events for live progress UI, and read `GET /v3/sessions/:idOrKey/runs/:runId` (or `GET /v3/runs/:runId`) or `run.completed` webhooks for durable state transitions.

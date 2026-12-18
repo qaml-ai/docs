@@ -1,131 +1,103 @@
 ---
-title: 'camelRun v2 REST and WebSocket API reference'
+title: 'camelRun REST and WebSocket API reference'
 sidebarTitle: 'REST and WebSocket API'
-description: 'Complete reference for every camelRun v2 HTTP and WebSocket endpoint under /v2/*: tenants, providers, definitions, CamelFS repos, agents, runs, voice, channels, media, and webhooks.'
+description: 'Reference for camelRun v3 REST endpoints and hosted MCP at /v3/mcp, plus endpoints still on v2 for repos, channels, voice, media, and WebSockets.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/api.md)
 
-Base URL: `https://run.camelai.com` (all API routes live under `/v2/*`).
+Base URL: `https://run.camelai.com`
 
-All JSON responses use `application/json`. Errors use the standard envelope:
+Use `/v3/*` for agents, sessions, runs, models, people, goals, issues, experiments, slots, analytics, webhooks, and billing reads. Operations that v3 does not expose yet remain under `/v2/*` (see [Endpoints still on v2](#endpoints-still-on-v2)). For v2-to-v3 field and path mapping, see [Moving from v2 to v3](/camelrun/v2-to-v3).
+
+All JSON responses use `application/json`. Every v3 `GET` response and `POST /v3/analytics/sql` includes read metadata: `scope`, `coverage`, and `nextCursor` (a continuation string or `null`). Errors use the standard envelope:
 
 ```json
 { "error": { "code": "...", "message": "..." } }
 ```
 
-## Health and discovery
+Pagination uses `cursor` for list endpoints, `before` or `after` for session history, `after` for session events, `responseOffset` for run receipts and calls, and `offset` for run artifacts.
 
-| Method and path | Auth | Description |
-| --- | --- | --- |
-| `GET /healthz` | None | Worker health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
-| `GET /v2` | None | v2 root health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
-| `GET /v2/health` | None | v2 health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
-| `GET /v2/.well-known/jwks.json` | None | Public Ed25519 JWKS for verifying runtime MCP tool JWTs (`Cache-Control: public, max-age=60`) |
-| `POST /mcp` / `POST /v2/mcp` | Tenant or OAuth | Hosted tenant Streamable HTTP MCP server |
-| `POST /v2/agents/:idOrKey/mcp` | Tenant, Agent, or OAuth | Per-agent Streamable HTTP MCP server (`message` tool with SSE progress and elicitation) |
-| `GET /.well-known/oauth-protected-resource*` | None | RFC 9728 OAuth protected resource metadata for `/mcp`, `/v2/mcp`, and `/v2/agents/:idOrKey/mcp` |
+## Hosted MCP (`/v3/mcp`)
 
-## Tenants, tokens, providers, models, and billing
+Connect an MCP client to `https://run.camelai.com/v3/mcp` over Streamable HTTP using a team API key or an OAuth grant. Every v3 REST operation in the tables below has a matching hosted MCP tool with the same name as its OpenAPI operation ID.
 
-| Method and path | Auth | Description |
-| --- | --- | --- |
-| `POST /v2/tenants` | Admin (`X-Admin-Key`) | Provision a tenant (`{ name, initialCreditsUsd?, tier?, monthlyCapUsd?, concurrencyLimit?, rateLimitRpm? }`) -> `201 { tenantId, name, apiKey, balanceUsd }` |
-| `GET /v2/me` | Tenant | Tenant profile, balance, tier, and `busyAgents: { active, limit }` |
-| `POST /v2/tokens` | Tenant | Create API key (`{ name?, scopes? }`) -> `201 { id, name, token, prefix, scopes, createdAt }` |
-| `GET /v2/tokens` | Tenant | List API keys (`{ tokens }`) |
-| `DELETE /v2/tokens/:id` | Tenant | Revoke API key (`{ deleted: true }`) |
-| `PUT /v2/providers/:provider` | Tenant | Seal provider credentials (`{ apiKey?, baseUrl?, modelAliases?, headers?, apiStyle? }`) |
-| `GET /v2/providers` | Tenant | List configured providers (metadata only, no secrets) |
-| `DELETE /v2/providers/:provider` | Tenant | Remove a provider credential |
-| `PUT /v2/key-scopes/:scope/providers/:provider` | Tenant | Seal provider credentials inside a named key scope (`1..100` chars) |
-| `GET /v2/key-scopes/:scope/providers` | Tenant | List providers in a key scope (`{ scope, providers }`) |
-| `DELETE /v2/key-scopes/:scope/providers/:provider` | Tenant | Delete one provider from a key scope |
-| `DELETE /v2/key-scopes/:scope` | Tenant | Delete an entire key scope |
-| `GET /v2/models` | Tenant | List catalog and alias models (`?provider=&available=true&keyScope=`) |
-| `GET /v2/usage` | Tenant | Daily usage rows (`?days=30`, clamped `1..365`) -> `{ days: [...] }` |
-| `GET /v2/billing` | Tenant | `{ balanceUsd, infraCreditUsd?, monthlyCapUsd, busyAgents, usage }` |
-| `POST /v2/billing/checkout` | Tenant | Create a Stripe Checkout session (`{ amountUsd }`, `$5` to `$1,000` + 5.5% fee) -> `{ url }` |
-| `POST /v2/billing/credits` | Admin (`X-Admin-Key`) | Idempotently grant credits (`{ tenantId?, amountUsd, refId, note? }`) |
+- Pass path parameters, query parameters, and JSON body fields as top-level tool arguments (for example `send_message` with `{"session": "ticket-41", "prompt": "Continue"}`).
+- For `create_session`, pass `idempotencyKey` in tool arguments instead of the HTTP `Idempotency-Key` header.
+- Hosted MCP omits `sessionToken` and never accepts or returns webhook signing secrets.
+- Creating or deleting a webhook over MCP, or changing its `url` or `events`, requires `confirm: true`.
 
-## Definitions
+## Agents (`/v3/agents`)
 
-| Method and path | Auth | Description |
-| --- | --- | --- |
-| `PUT /v2/definitions/:slug` | Tenant | Create or update a reusable agent definition |
-| `GET /v2/definitions` | Tenant | List all definitions (`{ definitions }`) |
-| `GET /v2/definitions/:slug` | Tenant | Get a single definition (`404` if missing) |
-| `DELETE /v2/definitions/:slug` | Tenant | Delete a definition (`{ deleted: true }`) |
+An agent holds reusable instructions, a model, tools, and other defaults. `{agent}` accepts an agent ID (`agent_...`) or slug. The slug `unassigned` and the `agent_` prefix are reserved. Deleting an agent keeps its sessions and their original `agentId`.
 
-## CamelFS repositories (`/v2/repos`)
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `POST /v3/agents` | `create_agent` | Team or OAuth | Create an agent (`{ slug, name?, instructions?, model?, tools?, builtins?, mcpServers?, handoffTools?, spendLimitUsd? }`). Returns defaults in `config`. |
+| `GET /v3/agents` | `list_agents` | Team or OAuth | List agents (`{ agents }`). |
+| `GET /v3/agents/{agent}` | `get_agent` | Team or OAuth | Read agent metadata, defaults (`config`), and revision (`updatedAt`). |
+| `PUT /v3/agents/{agent}` | `replace_agent` | Team or OAuth | Replace defaults (`{ name?, instructions?, model?, tools?, builtins?, mcpServers?, handoffTools?, spendLimitUsd? }`). |
+| `PATCH /v3/agents/{agent}` | `update_agent` | Team or OAuth | Edit `name` or selected top-level defaults. Updating only `name` keeps `updatedAt` unchanged. |
+| `DELETE /v3/agents/{agent}` | `delete_agent` | Team or OAuth | Delete the agent and keep its sessions (`{ deleted: true }`). |
 
-| Method and path | Auth | Description |
-| --- | --- | --- |
-| `POST /v2/repos` | Tenant | Create repo (`{ name? }`) -> `201 { repoId, name, lineage, defaultRef, commit, ... }` |
-| `GET /v2/repos` | Tenant | List tenant repos (`{ repos }`) |
-| `GET /v2/repos/:repoId` | Tenant | Get repo metadata and `refs` |
-| `DELETE /v2/repos/:repoId` | Tenant | Stop active VMs and delete repo |
-| `GET /v2/repos/:repoId/files` | Tenant | Read one file (`?path=<required>&at=&offset=&limit=`) |
-| `GET /v2/repos/:repoId/read-all` | Tenant | Read all files under optional `?path=` at `?at=` (max 1,000 files / 16 MiB) -> `{ commit, files }` |
-| `POST /v2/repos/:repoId/write` | Tenant | Atomic write (`{ ref?, expectedCommit?, holder?, author?, message?, puts?, deletes?, moves? }`) -> `{ commit, tree, changed, totalBytes }` |
-| `GET /v2/repos/:repoId/ls` | Tenant | List entries (`?at=&path=&recursive=1\|0&glob=`) -> `{ commit, entries }` |
-| `POST /v2/repos/:repoId/grep` | Tenant | Regex search (`{ pattern, at?, pathPrefix?, maxMatches? }`) -> `{ commit, matches }` |
-| `GET /v2/repos/:repoId/history` | Tenant | Commit log (`?ref=&limit=20`) -> `{ commits }` |
-| `POST /v2/repos/:repoId/fork` | Tenant | Fork repo (`{ name?, sourceRef?, atCommit? }`) -> `201` new repo |
-| `POST /v2/repos/:repoId/restore` | Tenant | Restore branch (`{ targetCommit, ref?, message? }`) -> `{ commit, tree }` |
+With OAuth, plain agent configuration requires the `agents` grant. Attaching, detaching, changing, or deleting stored credential references (including MCP servers and GitHub repositories) also requires `credential:write`.
 
-## Durable keyed agents (`/v2/agents`)
+## Sessions (`/v3/sessions`)
 
-`:idOrKey` accepts either the agent's key or its ID (`agt_...`).
+A session keeps the conversation history and workspace files for one person or job. `{session}` accepts a session ID (`agt_...`) or key. Session keys are unique across a team, including sessions created through v2.
 
-| Method and path | Auth | Description |
-| --- | --- | --- |
-| `PUT /v2/agents/:key` | Tenant | Upsert agent config (`201` created, `200` updated). Optional `prompt` starts an initial run in the same request. Returns `{ id, key, agentToken, repoId, branch, model, created, run? }`. |
-| `GET /v2/agents` | Tenant | List tenant agents (`{ agents }`) |
-| `GET /v2/agents/:idOrKey` | Tenant or Agent | Full `AgentConfig` plus `status`, `activeRunId`, `messageCount`, `lastRun` |
-| `PATCH /v2/agents/:idOrKey/model` | Tenant | Compare-and-swap idle model update (`{ model, expectedModel, keyScope? }`) |
-| `PATCH /v2/agents/:idOrKey/spend-limit` | Tenant | Compare-and-swap idle spend limit update (`{ spendLimitUsd, expectedSpendLimitUsd }`) |
-| `PUT /v2/agents/:idOrKey/repo` | Tenant | Ensure a repository is provisioned for the agent |
-| `DELETE /v2/agents/:idOrKey` | Tenant | Destroy agent Durable Object and index entry (`{ deleted: true }`) |
-| `POST /v2/agents/:idOrKey/runs` | Tenant or Agent | Start a run (`{ prompt, actor?, keyScope?, files?, idempotencyKey?, whileRunning?, wait?, outputSchema?, maxSteps?, spendLimitUsd? }`). Note: `actor` requires Tenant auth; `spendLimitUsd` requires `whileRunning: "queue"`. |
-| `GET /v2/agents/:idOrKey/runs` | Tenant or Agent | `{ cursor, activeRunId, runs }` |
-| `GET /v2/agents/:idOrKey/runs/:runId` | Tenant or Agent | Get a `RunRecord` (add `?by=idempotency-key` to look up by `idempotencyKey`) |
-| `POST /v2/agents/:idOrKey/abort` | Tenant or Agent | Abort active run and optionally keep queued runs (`{ keepQueued?: boolean }`) -> `{ aborted: true, cancelledRunIds }` |
-| `GET /v2/agents/:idOrKey/events` | Tenant or Agent (or `?token=`) | SSE stream when `Accept: text/event-stream` (`?after=0&runId=&follow=1`, supports `Last-Event-ID`), or JSON page (`?after=0\|latest&runId=`) |
-| `GET /v2/agents/:idOrKey/ws` | Tenant or Agent (or `?token=`) | Hibernatable WebSocket for live events and bidirectional local tool calls (`register_tools`, `tool_call`, `tool_result`, `ping`/`pong`) |
-| `GET /v2/agents/:idOrKey/history` | Tenant or Agent | Conversation history (`?after=0&limit=50` or `?before=latest\|<seq>&limit=50`) -> `{ messages, compaction, nextAfter, nextBefore? }` |
-| `GET /v2/agents/:idOrKey/history/import` | Tenant | Read v1 history import proof (`Cache-Control: no-store`) |
-| `PUT /v2/agents/:idOrKey/history/import` | Tenant | Import v1 conversation history into a fresh agent |
-| `PUT /v2/agents/:idOrKey/history/import/chunk` | Tenant | Append a chunked v1 history import (max 1 MiB per chunk) |
-| `POST /v2/agents/:idOrKey/compact` | Tenant or Agent | Compact history (`{ summary?, keepLast? }`) -> `{ summary, upToSeq, compactedCount }` |
-| `POST /v2/agents/:idOrKey/reset-context` | Tenant or Agent | Reset active context (`{ summary?, keepLast? }`) -> `{ ok: true, upToSeq, summary }` |
-| `POST /v2/agents/:idOrKey/fork` | Tenant | Fork agent and CamelFS repo (`{ key?, atSeq? }`) |
-| `GET /v2/agents/:idOrKey/inputs` | Tenant or Agent | List runs with pending inputs (`{ runs }`) |
-| `POST /v2/agents/:idOrKey/inputs/:inputId` | Tenant or Agent | Respond to a pending input (`{ approved?, answer?, wait?, actor? }`). Signed MCP inputs and actor-bound runs require Tenant auth. |
-| `POST /v2/agents/:idOrKey/schedules` | Tenant | Create schedule (`{ prompt, intervalSeconds?, cronExpr? \| cron? }`) -> `201` |
-| `GET /v2/agents/:idOrKey/schedules` | Tenant or Agent | List schedules (`{ schedules }`) |
-| `DELETE /v2/agents/:idOrKey/schedules/:scheduleId` | Tenant | Delete schedule (`{ deleted: true }`) |
-| `POST /v2/agents/:idOrKey/workflows` | Tenant or Agent | Execute replay workflow (`{ code, idempotencyKey?, wait? }`) -> `200` (completed) or `422` (failed) |
-| `POST /v2/agents/:idOrKey/dream` | Tenant or Agent | Run memory consolidation to `/workspace/MEMORY.md` |
+### Lifecycle and settings
 
-### `PUT /v2/agents/:key` request body
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `POST /v3/sessions` | `create_session` | Team or OAuth | Create a session (`{ key?, agent?, instructions?, model?, tools?, builtins?, mcpServers?, handoffTools?, spendLimitUsd? }`). Supports `Idempotency-Key` header. Omit `agent` to create a separate Untitled agent. Returns `sessionToken` on authorized creation only. |
+| `GET /v3/sessions` | `list_sessions` | Team or OAuth | Filter sessions (`?agent=&state=&includeSystem=&modelDiffers=&cursor=&prefix=&order=recent\|id&channel=&personId=&person=&email=&limit=50`, max `limit` `200`). Use `agent=unassigned` for legacy sessions with `agentId: null`. Returns `{ sessions, total, complete, counts, failures24h }`. |
+| `GET /v3/sessions/{session}` | `get_session` | Team, Session, or OAuth | Read current settings, lifecycle `state`, runtime `status` (`running` \| `idle`), `agent`, `agentId`, `agentName`, `agentRevision`, `handedOff`, and `lastRun`. |
+| `DELETE /v3/sessions/{session}` | `delete_session` | Team or OAuth | Start asynchronous deletion (`?keepRepo=true\|false`). Returns `{ sessionId, statusUrl, status }`. |
+| `GET /v3/sessions/{session}/deletion` | `get_session_deletion` | Team or OAuth | Check deletion progress (`status`: `deleting`, `deleted`, or `failed`). |
+| `PATCH /v3/sessions/{session}/model` | `update_session_model` | Team or OAuth | Compare-and-swap idle model update (`{ model, expectedModel }`). |
+| `PATCH /v3/sessions/{session}/spend-limit` | `update_session_spend_limit` | Team or OAuth | Compare-and-swap idle spend limit update (`{ spendLimitUsd, expectedSpendLimitUsd }`). |
+| `PUT /v3/sessions/{session}/repo` | `ensure_session_repo` | Team or OAuth | Ensure a repository is provisioned for the session. |
+
+Session `state` values:
+
+| `state` | Meaning |
+| --- | --- |
+| `active` | A run or workflow is executing, including system waits such as sleeps and retries. |
+| `waiting` | A person or client needs to answer an input or approve a tool. Queued work behind it stays blocked. |
+| `queued` | A run has not started yet (waiting for admission, admitted, or locally queued). |
+| `idle` | No open work, including before the first run and after a failed run. |
+| `deleting` | Deletion is in progress. Poll `statusUrl` (`GET /v3/sessions/{session}/deletion`) for the outcome. |
+
+### `POST /v3/sessions` request body
+
+Sessions snapshot their agent's defaults at creation. Top-level fields override those defaults for the new session:
 
 ```json
 {
+  "key": "ticket-41",
+  "agent": "help",
   "model": "azure/gpt-6.1-terra",
-  "keyScope": null,
   "instructions": "Be concise.",
-  "definition": "optional-slug",
   "tools": [
     {
-      "name": "lookupOrder",
-      "description": "Look up an order",
-      "parameters": { "type": "object", "properties": { "orderId": { "type": "string" } }, "required": ["orderId"] },
-      "url": "https://app.example.com/tools/lookup-order",
+      "name": "refund",
+      "description": "Issue a refund on an order",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "amount": { "type": "string" },
+          "order": { "type": "string" }
+        },
+        "required": ["amount", "order"]
+      },
+      "url": "https://app.example.com/tools/refund",
       "headers": { "X-Secret": "..." },
-      "requiresApproval": false
+      "requiresApproval": true,
+      "approvalSummary": "${{amount}} refund on order #{{order}}"
     }
   ],
+  "handoffTools": ["transfer_to_support"],
   "mcpServers": [
     {
       "name": "app",
@@ -135,62 +107,231 @@ All JSON responses use `application/json`. Errors use the standard envelope:
       "allowTools": ["read_project"]
     }
   ],
-  "toolIdentity": { "subject": "user_42", "context": { "orgId": "org_1" } },
-  "builtins": ["files", "images", "browser", "bash", "codemode", "delegate", "workflows", "web_search", "web_fetch", "human", "skills", "tool_search"],
-  "queue": { "mode": "each", "windowMs": 0 },
-  "repoId": "repo_...",
-  "branch": "refs/heads/main",
-  "spendLimitUsd": 10,
-  "idleTtlSeconds": 86400,
-  "dreaming": { "enabled": false, "idleSeconds": 3600 }
+  "builtins": ["files", "web_search", "web_fetch", "human"],
+  "spendLimitUsd": 10
 }
 ```
 
-## Stateless runs and decisions
+### Events, history, inputs, schedules, and memory
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `POST /v3/sessions/{session}/abort` | `abort_session` | Team, Session, or OAuth | Stop active work (`{ keepQueued?, supersedeInputs? }`). |
+| `GET /v3/sessions/{session}/events` | `list_events` | Team, Session, or OAuth | JSON event page (`?after=&runId=`, supports `after=latest`) or SSE stream with `Accept: text/event-stream` (`?after=&runId=&follow=1`, `Last-Event-ID`). See [Events and streaming](/camelrun/events). |
+| `GET /v3/sessions/{session}/history` | `get_history` | Team, Session, or OAuth | Read conversation messages (`?before=&after=&limit=`). |
+| `POST /v3/sessions/{session}/import-history` | `import_history` | Team or OAuth | Import messages into the session (`{ messages?, append? }`). |
+| `POST /v3/sessions/{session}/compact` | `compact_session` | Team, Session, or OAuth | Summarize earlier messages (`{ summary?, keepLast? }`). |
+| `POST /v3/sessions/{session}/reset-context` | `reset_context` | Team, Session, or OAuth | Reset the active model context (`{ summary?, keepLast? }`). |
+| `POST /v3/sessions/{session}/fork` | `fork_session` | Team or OAuth | Fork session history and optionally its repo (`{ key?, atSeq?, atCommit?, forkRepo?, instructions? }`). |
+| `GET /v3/sessions/{session}/inputs` | `list_inputs` | Team, Session, or OAuth | List pending inputs (`runs[].inputs[]`, including `prompt.summary` when configured). |
+| `POST /v3/sessions/{session}/inputs/{inputId}` | `answer_input` | Team, Session, or OAuth | Answer a question or approval (`{ answer?, approved?, message?, wait?, actor? }`). Signed MCP inputs and actor-bound runs require Team auth. |
+| `POST /v3/sessions/{session}/schedules` | `create_schedule` | Team or OAuth | Create a schedule (`{ prompt?, intervalSeconds?, cron?, timeZone?, enabled? }`). |
+| `GET /v3/sessions/{session}/schedules` | `list_schedules` | Team, Session, or OAuth | List session schedules. |
+| `DELETE /v3/sessions/{session}/schedules/{scheduleId}` | `delete_schedule` | Team or OAuth | Remove a schedule. |
+| `POST /v3/sessions/{session}/dream` | `dream` | Team, Session, or OAuth | Run memory consolidation. |
+
+## Runs and steps (`/v3/sessions/{session}/runs`, `/v3/runs`)
+
+Each prompt starts a run (`status`: `queued`, `running`, `input_required`, `completed`, `failed`, or `cancelled`). Model and tool steps appear under `/calls` (`kind`: `"model"` or `"tool"`).
+
+Runs include `id` and `runId` (identical values), `sessionId`, `agent` (slug), `agentId`, `agentName`, `title` (up to 120 characters from the first text prompt, or `null`), `usage.activeMs` (top-level `activeMs` on indexed runs), and `totals.activeTimeUsd` when `?include=responses` is requested. When a tool in `handoffTools` ends a run cleanly, the run completes with `handedOff: true` and `handoff: { tool, callId, at }`.
+
+### Session-scoped run endpoints
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `POST /v3/sessions/{session}/messages` | `send_message` | Team, Session, or OAuth | Start a run (`{ prompt, wait?, actor?, idempotencyKey?, supersedeInputs?, spendLimitUsd?, outputSchema? }`). Setting `actor` requires Team auth. |
+| `POST /v3/sessions/{session}/runs` | `start_run` | Team, Session, or OAuth | Start a run in this session (same request body and response as `/messages`). |
+| `GET /v3/sessions/{session}/runs` | `list_session_runs` | Team, Session, or OAuth | Read open runs and up to 64 recent settled runs in this session. Page `/v3/runs` for older indexed runs. |
+| `GET /v3/sessions/{session}/runs/{runId}` | `get_session_run` | Team, Session, or OAuth | Get one run (`?include=responses\|children\|replayPoints&responseOffset=&by=`). Pass `by=idempotency-key` to look up by `idempotencyKey`. |
+| `GET /v3/sessions/{session}/runs/{runId}/calls` | `list_session_calls` | Team, Session, or OAuth | List model and tool steps (`calls`, `?responseOffset=`). First page includes tool steps; pass `nextResponseOffset` for more model receipts. |
+| `GET /v3/sessions/{session}/runs/{runId}/artifacts` | `get_session_run_artifacts` | Team, Session, or OAuth | Read a diff or patch (`?kind=&branch=&base=&mountPath=&offset=&limit=`). |
+| `POST /v3/sessions/{session}/runs/{runId}/cancel` | `cancel_session_run` | Team, Session, or OAuth | Cancel an open run. |
+| `POST /v3/sessions/{session}/runs/{runId}/replay` | `replay_run` | Team or OAuth | Replay a recorded run (`{ turn?, atSeq?, overrides?, trials? }`). |
+
+### Team-wide and stateless run endpoints
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `POST /v3/runs` | `run_stateless` | Team or OAuth | Run once without creating a session (`{ input, instructions?, model?, tools?, outputSchema? }`). |
+| `GET /v3/runs` | `list_runs` | Team or OAuth | List indexed runs (`?session=&agent=&agentId=&agentSlug=&status=&handedOff=&since=&until=&limit=&cursor=&goal=&goalHit=&actor=&userId=&personId=&personFirstSeenSince=&personFirstSeenUntil=&model=&tool=&errorCode=&errorLayer=&errorCategory=&configHash=`). |
+| `GET /v3/runs/summary` | `summarize_runs` | Team or OAuth | Group indexed runs (`?groupBy=&days=` plus `GET /v3/runs` filters). Supports `groupBy=session`, `groupBy=personId`, `groupBy=userId`, and more. |
+| `GET /v3/runs/{runId}` | `get_run` | Team, Session (own live runs), or OAuth | Open a run by ID with responses by default (`?include=responses\|children\|replayPoints&responseOffset=`). Returns the indexed row with `indexedOnly: true` for team readers if the session is gone. |
+| `GET /v3/runs/{runId}/calls` | `list_calls` | Team, Session (own live runs), or OAuth | List model and tool steps (`calls`) by run ID (`?responseOffset=`). Returns an empty `calls` array with `indexedOnly: true` if only the indexed row remains. |
+| `GET /v3/runs/{runId}/artifacts` | `get_run_artifacts` | Team, Session (own live runs), or OAuth | Read a diff or patch by run ID (`?kind=&branch=&base=&mountPath=&offset=&limit=`). |
+| `POST /v3/runs/{runId}/cancel` | `cancel_run` | Team, Session (own live runs), or OAuth | Cancel an open run by ID. |
+
+Note: On `GET /v3/runs` and `GET /v3/runs/summary`, `agent` (or alias `agentSlug`) matches the recorded slug across earlier agents with that slug. Use `agentId` to filter to one exact agent.
+
+## Models (`/v3/models`)
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `GET /v3/models` | `list_models` | Team or OAuth | List usable models by default (`?provider=&q=&available=&include=unavailable&keyScope=&reasoning=&detail=true\|false&limit=30&cursor=`, max `limit` `100`). Returns `{ models, total, defaultModel }`. |
+| `GET /v3/models/{id}` | `get_model` | Team or OAuth | Read one model by URL-encoded catalog ID (for example `azure%2Fgpt-6-luna`), optional `?keyScope=`. |
+
+Session tokens cannot read the team model catalog.
+
+## People, goals, and customer events
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `GET /v3/people` | `list_people` | Team | List people by activity or goal (`?since=&until=&seen=first\|last&firstSeenSince=&firstSeenUntil=&lastSeenSince=&lastSeenUntil=&goal=&goalHit=&limit=&cursor=`). |
+| `GET /v3/people/{personId}` | `get_person` | Team | Read a person by ID or alias (`id`, `aliases`, `firstSeen`, `lastSeen`, `converted`, `runsCount`, `failedRunsCount`, `goalHitsCount`). |
+| `GET /v3/goals` | `list_goals` | Team or OAuth | List goals (`?session=&enabled=`). |
+| `GET /v3/goals/{slug}` | `get_goal` | Team or OAuth | Read a goal and its `matcher`. |
+| `GET /v3/events` | `list_customer_events` | Team or OAuth | List customer events (`?since=&until=&limit=&cursor=&name=&actor=&personId=&session=&runId=`). |
+
+## Observability, experiments, and analytics
+
+### Issues (`/v3/issues`)
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `GET /v3/issues` | `list_issues` | Team or OAuth | Group the last 7 days of errors by key, layer, category, and tool (`?agent=&state=open\|resolved\|ignored\|regressed&session=&personId=&actor=&layer=&category=&model=&tool=&recovered=true\|false\|all&since=&until=&limit=&offset=&cursor=`). |
+| `GET /v3/issues/{id}` | `get_issue` | Team or OAuth | Read an issue and its state transition `history`. |
+| `PATCH /v3/issues/{id}` | `update_issue` | Team or OAuth write | Set `{ state: "open" \| "resolved" \| "ignored" }`. Reads detect regressions automatically after resolution; ignored issues stay ignored. |
+
+### Experiments (`/v3/experiments`)
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `GET /v3/experiments` | `list_experiments` | Team or OAuth | List experiments (`id`, `sessionId`, `sessionKey`, `lifecycle`, `state`, `candidate`). |
+| `GET /v3/experiments/{id}` | `get_experiment` | Team or OAuth | Read one experiment. |
+| `GET /v3/experiments/{id}/results` | `get_experiment_results` | Team or OAuth | Compare `control` and `candidate` results. |
+
+### Slots, admission events, and SQL analytics
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `GET /v3/slots/history` | `get_slot_history` | Team or OAuth (`agents`) | Read peak `running` and `queued` counts, `queuedByCause`, and `atLimitMs` (`?since=&until=&bucketMs=3600000&agent=&groupBy=tenant\|agent&cursor=`, up to 288 buckets per page, up to 30 days history). |
+| `GET /v3/admission-events` | `list_admission_events` | Team or OAuth | List admission events (`?since=&until=&limit=&cursor=&kind=&session=&origin=&actor=&errorCode=`). `kind` accepts comma-separated values including `session_busy`. |
+| `GET /v3/admission-events/summary` | `summarize_admission` | Team or OAuth | Group admission events (`?groupBy=kind\|session\|day&days=` plus `GET /v3/admission-events` filters). |
+| `POST /v3/analytics/sql` | `query_sql` | Team or OAuth | Run a read-only analytics query (`{ sql, limit?, schemaVersion?: "v3" \| "v2" }`, default `"v3"`). Tables: `runs`, `calls`, `errors`, `admission_events`, `outcomes`, `events`. |
+
+## Webhooks (`/v3/webhooks`)
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `GET /v3/webhooks` | `list_webhooks` | Team or OAuth | List webhook subscriptions, delivery health, and each subscription's immutable `schemaVersion` (`v2` or `v3`). |
+| `POST /v3/webhooks` | `create_webhook` | Team or OAuth | Subscribe a URL (`{ url, events?, schemaVersion?: "v3" \| "v2", secret? }`). Default `schemaVersion` is `"v3"`. `secret` is REST-only and returned once at creation. |
+| `PATCH /v3/webhooks/{id}` | `update_webhook` | Team or OAuth | Update `url`, `events`, or `enabled`. |
+| `POST /v3/webhooks/{id}/test` | `test_webhook` | Team or OAuth | Send a test delivery (`{ delivery }`). |
+| `DELETE /v3/webhooks/{id}` | `delete_webhook` | Team or OAuth | Delete a subscription (`{ deleted: true }`). |
+
+## Team profile, limits, billing, and usage
+
+All four endpoints require a team API key (session tokens cannot read team data).
+
+| Method and path | MCP tool | Auth | Description |
+| --- | --- | --- | --- |
+| `GET /v3/me` | `get_me` | Team | Team ID (`tenantId`) and `busySessions: { active, limit, queued }`. |
+| `GET /v3/limits` | `get_limits` | Team | `tier`, `rateLimitRpm`, and `concurrentSessions: { busy, limit, queued }`. |
+| `GET /v3/billing` | `get_billing` | Team | Billing balance, `busySessions`, `concurrentSessions`, `recent`, and `usage` (`?detail=true\|false&limit=&cursor=`). Pass `detail=false` for a compact balance. |
+| `GET /v3/usage` | `get_usage` | Team | Daily usage (`?days=`) or session breakdown (`?by=session&session=&limit=`). Pass a session ID in `session` for one session. |
+
+## Endpoints still on v2
+
+These endpoints are v2 for now because v3 does not expose them yet. They operate on the same team, sessions, files, billing ledger, and keys. In v2 paths a session is called an agent.
+
+### Health, discovery, and v2 MCP
 
 | Method and path | Auth | Description |
 | --- | --- | --- |
-| `POST /v2/runs` | Tenant | One-shot stateless run (`{ input, model?, instructions?, outputSchema?, tools?, maxSteps? }`) |
-| `POST /v2/decisions` | Tenant | Calibrated classification (`{ input, choices, instructions?, model? }`) -> `{ choice, confidence, scores, costUsd }` |
+| `GET /healthz` | None | Service health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
+| `GET /v2` | None | v2 root health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
+| `GET /v2/health` | None | v2 health check (`{ ok: true, service: "camelrun-worker-v2" }`) |
+| `GET /v2/.well-known/jwks.json` | None | Public Ed25519 JWKS for verifying runtime MCP tool JWTs (`Cache-Control: public, max-age=60`) |
+| `POST /mcp` / `POST /v2/mcp` | Team or OAuth | Legacy v2 hosted MCP server (new clients should use `POST /v3/mcp`) |
+| `POST /v2/agents/:idOrKey/mcp` | Team, Session, or OAuth | Per-session Streamable HTTP MCP server (`message` tool with SSE progress and elicitation) |
+| `GET /.well-known/oauth-protected-resource*` | None | RFC 9728 OAuth protected resource metadata for `/mcp`, `/v2/mcp`, and `/v2/agents/:idOrKey/mcp` |
 
-## Voice calls and sessions
+### Tenants, API keys, providers, key scopes, and credit top-ups
 
 | Method and path | Auth | Description |
 | --- | --- | --- |
-| `POST /v2/voice/calls` | Tenant or Agent | Start a managed OpenAI or ElevenLabs voice call -> `201` with `connect` |
-| `GET /v2/voice/calls` | Tenant | List calls (`?state=live\|ended&limit=50`) -> `{ calls, next }` |
-| `GET /v2/voice/calls/:id` | Tenant or Agent | Get call details |
-| `PATCH /v2/voice/calls/:id` | Tenant or Agent | Update `speakers` or `metadata` |
-| `POST /v2/voice/calls/:id/transcript` | Tenant or Agent | Record a transcript utterance (`202`) |
-| `POST /v2/voice/calls/:id/end` | Tenant or Agent | End a call (`{ reason? }`) |
-| `DELETE /v2/voice/calls/:id` | Tenant or Agent | End a call |
+| `POST /v2/tenants` | Admin (`X-Admin-Key`) | Provision a tenant (`{ name, initialCreditsUsd?, tier?, monthlyCapUsd?, concurrencyLimit?, rateLimitRpm? }`) -> `201 { tenantId, name, apiKey, balanceUsd }` |
+| `POST /v2/tokens` | Team | Create API key (`{ name?, scopes? }`) -> `201 { id, name, token, prefix, scopes, createdAt }` |
+| `GET /v2/tokens` | Team | List API keys (`{ tokens }`) |
+| `DELETE /v2/tokens/:id` | Team | Revoke API key (`{ deleted: true }`) |
+| `PUT /v2/providers/:provider` | Team | Seal provider credentials (`{ apiKey?, baseUrl?, modelAliases?, headers?, apiStyle? }`) |
+| `GET /v2/providers` | Team | List configured providers (metadata only, no secrets) |
+| `DELETE /v2/providers/:provider` | Team | Remove a provider credential |
+| `PUT /v2/key-scopes/:scope/providers/:provider` | Team | Seal provider credentials inside a named key scope (`1..100` chars) |
+| `GET /v2/key-scopes/:scope/providers` | Team | List providers in a key scope (`{ scope, providers }`) |
+| `DELETE /v2/key-scopes/:scope/providers/:provider` | Team | Delete one provider from a key scope |
+| `DELETE /v2/key-scopes/:scope` | Team | Delete an entire key scope |
+| `POST /v2/billing/checkout` | Team | Create a Stripe Checkout session (`{ amountUsd }`, `$5` to `$1,000` + 5.5% fee) -> `{ url }` |
+| `POST /v2/billing/credits` | Admin (`X-Admin-Key`) | Idempotently grant credits (`{ tenantId?, amountUsd, refId, note? }`) |
+
+### CamelFS repositories (`/v2/repos`)
+
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v2/repos` | Team | Create repo (`{ name? }`) -> `201 { repoId, name, lineage, defaultRef, commit, ... }` |
+| `GET /v2/repos` | Team | List team repos (`{ repos }`) |
+| `GET /v2/repos/:repoId` | Team | Get repo metadata and `refs` |
+| `DELETE /v2/repos/:repoId` | Team | Stop active containers and delete repo |
+| `GET /v2/repos/:repoId/files` | Team | Read one file (`?path=<required>&at=&offset=&limit=`) |
+| `GET /v2/repos/:repoId/read-all` | Team | Read all files under optional `?path=` at `?at=` (max 1,000 files / 16 MiB) -> `{ commit, files }` |
+| `POST /v2/repos/:repoId/write` | Team | Atomic write (`{ ref?, expectedCommit?, holder?, author?, message?, puts?, deletes?, moves? }`) -> `{ commit, tree, changed, totalBytes }` |
+| `GET /v2/repos/:repoId/ls` | Team | List entries (`?at=&path=&recursive=1\|0&glob=`) -> `{ commit, entries }` |
+| `POST /v2/repos/:repoId/grep` | Team | Regex search (`{ pattern, at?, pathPrefix?, maxMatches? }`) -> `{ commit, matches }` |
+| `GET /v2/repos/:repoId/history` | Team | Commit log (`?ref=&limit=20`) -> `{ commits }` |
+| `POST /v2/repos/:repoId/fork` | Team | Fork repo (`{ name?, sourceRef?, atCommit? }`) -> `201` new repo |
+| `POST /v2/repos/:repoId/restore` | Team | Restore branch (`{ targetCommit, ref?, message? }`) -> `{ commit, tree }` |
+
+### Session WebSocket, workflows, and v1 history import
+
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `GET /v2/agents/:idOrKey/ws` | Team or Session (or `?token=`) | Hibernatable WebSocket for live events and bidirectional local tool execution (`register_tools`, `tool_call`, `tool_result`, `ping`/`pong`) |
+| `POST /v2/agents/:idOrKey/workflows` | Team or Session | Execute a replay workflow (`{ code, idempotencyKey?, wait? }`) -> `200` (completed) or `422` (failed) |
+| `GET /v2/agents/:idOrKey/history/import` | Team | Read v1 history import proof (`Cache-Control: no-store`) |
+| `PUT /v2/agents/:idOrKey/history/import` | Team | Import v1 conversation history into a fresh session |
+| `PUT /v2/agents/:idOrKey/history/import/chunk` | Team | Append a chunked v1 history import (max 1 MiB per chunk) |
+
+### Decisions
+
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v2/decisions` | Team | Calibrated classification (`{ input, choices, instructions?, model? }`) -> `{ choice, confidence, scores, costUsd }` |
+
+### Voice calls and voice sessions (`/v2/voice/*`)
+
+| Method and path | Auth | Description |
+| --- | --- | --- |
+| `POST /v2/voice/calls` | Team or Session | Start a managed OpenAI or ElevenLabs voice call -> `201` with `connect` |
+| `GET /v2/voice/calls` | Team | List calls (`?state=live\|ended&limit=50`) -> `{ calls, next }` |
+| `GET /v2/voice/calls/:id` | Team or Session | Get call details |
+| `PATCH /v2/voice/calls/:id` | Team or Session | Update `speakers` or `metadata` |
+| `POST /v2/voice/calls/:id/transcript` | Team or Session | Record a transcript utterance (`202`) |
+| `POST /v2/voice/calls/:id/end` | Team or Session | End a call (`{ reason? }`) |
+| `DELETE /v2/voice/calls/:id` | Team or Session | End a call |
 | `POST /v2/voice/providers/elevenlabs/post-call` | ElevenLabs HMAC | ElevenLabs post-call callback |
 | `POST /v2/voice/providers/elevenlabs/tools/:tool` | Tool secret | ElevenLabs tool bridge (`ask_agent` or `stay_silent`) |
-| `POST /v2/voice/sessions` | Tenant or Agent | Create an agent realtime voice session (`{ agentIdOrKey, provider?, voice?, instructions? }`) |
-| `GET /v2/voice/sessions/:id` | Tenant or Agent | Get voice session info |
-| `POST /v2/voice/sessions/:id/tool` | Tenant or Agent | Execute an agent tool from a voice session (`{ name, args?, callId? }`) |
-| `GET /v2/voice/sessions/:id/ws` | Tenant or Agent (or `?token=`) | WebSocket bridge for voice session tool execution |
+| `POST /v2/voice/sessions` | Team or Session | Create a realtime voice session for a camelRun session (`{ agentIdOrKey, provider?, voice?, instructions? }`) |
+| `GET /v2/voice/sessions/:id` | Team or Session | Get voice session info |
+| `POST /v2/voice/sessions/:id/tool` | Team or Session | Execute a session tool from a voice session (`{ name, args?, callId? }`) |
+| `GET /v2/voice/sessions/:id/ws` | Team or Session (or `?token=`) | WebSocket bridge for voice session tool execution |
 
-## Channels, media, and webhooks
+### Channels and media
 
 | Method and path | Auth | Description |
 | --- | --- | --- |
-| `POST /v2/channels` | Tenant | Create a `telegram`, `slack`, `email`, or `http` channel (or legacy `slack-webhook` / `email-webhook`) (`201`) |
-| `GET /v2/channels` | Tenant | List channels (`{ channels }`) |
-| `GET /v2/channels/:id` | Tenant | Get a channel with `summary` (`owner`, `paired`, `pairing`, `conversations`, `uncertain`, `failed`, `pending`) |
-| `PATCH /v2/channels/:id` | Tenant | Update `name`, `definition`, `agentConfig`, `credentials`, `scope`, `keyTemplate`, `access`, `limits`, `settings.fromName`, or `status` (`active` \| `disabled`) |
-| `DELETE /v2/channels/:id` | Tenant | Delete channel (`{ deleted, disconnected?, disconnectError? }`; removes Telegram webhook or releases email address) |
-| `POST /v2/channels/:id/pair` | Tenant | Issue a new 24-hour single-use pairing code (`201 { code, expiresAt, pairUrl }`) |
-| `GET /v2/channels/:id/events` | Tenant | 14-day channel event log (`?limit=&before=`) and `undelivered` parts (never message bodies) |
-| `POST /v2/channels/:id/test` | Tenant | Run the channel's definition on a private test conversation (`{ text }`) -> `{ agentKey, agentId, runId, status, reply, ms }` |
-| `POST /v2/channels/:id/inbound` | Platform signature, Tenant, or Channel HMAC | Platform webhook URL for Telegram/Slack (`200`), or inbound HTTP message endpoint (`202` JSON or `?stream=1` SSE; legacy `POST /channels/webhook/:id` returns `202` async; email refuses HTTP) |
-| `POST /v2/transcriptions` | Tenant | Speech-to-text (multipart `file` or JSON `audioBase64`) |
-| `POST /v2/speech` | Tenant | Text-to-speech (`{ input, voice?, model?, format? }`) -> audio bytes + `X-Media-Id` |
-| `GET /v2/voices/search` | Tenant | Search voices (`?provider=elevenlabs\|openai\|grok\|gemini&q=&category=&limit=10`) |
-| `POST /v2/images` | Tenant | Generate image (`{ prompt, model?, size? }`) -> `{ id, url, contentType, sizeBytes, costUsd }` |
-| `POST /v2/images/render` | Tenant | Render SVG to PNG (`{ svg, files?, format?: "png" }`) -> `{ contentType, width, height, data }` |
-| `GET /v2/images/:id` | Optional Tenant | Fetch stored image bytes |
-| `POST /v2/moderations/images` | Tenant | Moderate raw `image/jpeg` or `image/png` (up to 5 MiB) |
-| `POST /v2/webhooks` | Tenant | Register webhook endpoint (`{ url, events?, secret? }`) -> `201` |
-| `GET /v2/webhooks` | Tenant | List webhooks (`{ webhooks }`) |
-| `DELETE /v2/webhooks/:id` | Tenant | Delete webhook (`{ deleted: true }`) |
+| `POST /v2/channels` | Team | Create a `telegram`, `slack`, `email`, or `http` channel (or legacy `slack-webhook` / `email-webhook`) (`201`) |
+| `GET /v2/channels` | Team | List channels (`{ channels }`) |
+| `GET /v2/channels/:id` | Team | Get a channel with `summary` (`owner`, `paired`, `pairing`, `conversations`, `uncertain`, `failed`, `pending`) |
+| `PATCH /v2/channels/:id` | Team | Update `name`, `definition`, `agentConfig`, `credentials`, `scope`, `keyTemplate`, `access`, `limits`, `settings.fromName`, or `status` (`active` \| `disabled`) |
+| `DELETE /v2/channels/:id` | Team | Delete channel (`{ deleted, disconnected?, disconnectError? }`; removes Telegram webhook or releases email address) |
+| `POST /v2/channels/:id/pair` | Team | Issue a new 24-hour single-use pairing code (`201 { code, expiresAt, pairUrl }`) |
+| `GET /v2/channels/:id/events` | Team | 14-day channel event log (`?limit=&before=`) and `undelivered` parts (never message bodies) |
+| `POST /v2/channels/:id/test` | Team | Run the channel's agent on a private test conversation (`{ text }`) -> `{ agentKey, agentId, runId, status, reply, ms }` |
+| `POST /v2/channels/:id/inbound` | Platform signature, Team, or Channel HMAC | Platform webhook URL for Telegram/Slack (`200`), or inbound HTTP message endpoint (`202` JSON or `?stream=1` SSE; legacy `POST /channels/webhook/:id` returns `202` async; email refuses HTTP) |
+| `POST /v2/transcriptions` | Team | Speech-to-text (multipart `file` or JSON `audioBase64`) |
+| `POST /v2/speech` | Team | Text-to-speech (`{ input, voice?, model?, format? }`) -> audio bytes + `X-Media-Id` |
+| `GET /v2/voices/search` | Team | Search voices (`?provider=elevenlabs\|openai\|grok\|gemini&q=&category=&limit=10`) |
+| `POST /v2/images` | Team | Generate image (`{ prompt, model?, size? }`) -> `{ id, url, contentType, sizeBytes, costUsd }` |
+| `POST /v2/images/render` | Team | Render SVG to PNG (`{ svg, files?, format?: "png" }`) -> `{ contentType, width, height, data }` |
+| `GET /v2/images/:id` | Optional Team | Fetch stored image bytes |
+| `POST /v2/moderations/images` | Team | Moderate raw `image/jpeg` or `image/png` (up to 5 MiB) |

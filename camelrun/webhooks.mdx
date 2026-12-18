@@ -1,16 +1,56 @@
 ---
-title: 'camelRun v2 webhooks: run, input, dreaming, voice, and usage events'
+title: 'camelRun webhooks: run, input, dreaming, voice, and usage events'
 sidebarTitle: 'Webhooks'
-description: 'Register webhook endpoints at /v2/webhooks, verify HMAC-SHA256 X-CamelRun-Signature headers, and handle run, input, voice, and usage events.'
+description: 'Register webhook endpoints at /v3/webhooks, verify HMAC-SHA256 X-CamelRun-Signature headers, and handle run, input, voice, and usage events.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/webhooks.md)
 
-camelRun v2 delivers signed JSON webhooks asynchronously via a Cloudflare Queue whenever agent runs complete, fail, pause for human input, finish dreaming, or emit voice call and usage events.
+camelRun delivers signed JSON webhooks asynchronously whenever runs complete, fail, pause for human input, finish dreaming, or emit voice call and usage events.
 
-## Manage webhook endpoints (`/v2/webhooks`)
+## Manage webhook endpoints (`/v3/webhooks`)
 
-All webhook management endpoints require a tenant API key (`cr_live_...`).
+All webhook management endpoints require a tenant API key (`cr_live_...`). Session tokens cannot manage webhooks.
+
+`POST /v3/webhooks` takes `url` (required), optional `events` (omit or pass `["*"]` to subscribe to all events), optional `schemaVersion` (`"v3"` by default, or `"v2"`), and an optional REST-only `secret` (generated and returned once on REST creation if omitted; keep it private). A subscription's `schemaVersion` is immutable after creation, and `GET /v3/webhooks` reports the `schemaVersion` of every subscription, including existing `v2` webhooks. During a sender rollout, `POST /v3/webhooks` can return `503 updating`; retry after `Retry-After`.
+
+```bash
+# Register a webhook (defaults to schemaVersion "v3")
+curl -s -X POST "https://run.camelai.com/v3/webhooks" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://app.example.com/webhooks/camelrun",
+    "events": ["run.completed", "run.failed", "run.input_required"],
+    "schemaVersion": "v3"
+  }'
+
+# List webhooks and delivery health
+curl -s "https://run.camelai.com/v3/webhooks" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+# Update destination, event filters, or pause a webhook
+curl -s -X PATCH "https://run.camelai.com/v3/webhooks/$WEBHOOK_ID" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": false}'
+
+# Send a test delivery
+curl -s -X POST "https://run.camelai.com/v3/webhooks/$WEBHOOK_ID/test" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+# Delete a webhook
+curl -s -X DELETE "https://run.camelai.com/v3/webhooks/$WEBHOOK_ID" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+### Over hosted MCP
+
+The hosted MCP server at `https://run.camelai.com/v3/mcp` exposes `list_webhooks`, `create_webhook`, `update_webhook`, `test_webhook`, and `delete_webhook`. Pass `confirm: true` when creating or deleting a webhook or changing its `url` or `events`. Signing secrets are never accepted or returned over MCP; use REST to obtain a generated secret at creation.
+
+### TypeScript SDK (v2 API)
+
+The TypeScript SDK (`@camelai/run`) calls the v2 webhook endpoints (`/v2/webhooks`) for now:
 
 ```ts
 const hook = await client.webhooks.create({
@@ -23,41 +63,20 @@ const allHooks = await client.webhooks.list();
 await client.webhooks.delete(hook.id);
 ```
 
-### Over REST
-
-```bash
-# Register a webhook (omit events or pass ["*"] to subscribe to all events)
-curl -s -X POST "https://run.camelai.com/v2/webhooks" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "url": "https://app.example.com/webhooks/camelrun",
-    "events": ["run.completed", "run.failed", "run.input_required"]
-  }'
-
-# List webhooks
-curl -s "https://run.camelai.com/v2/webhooks" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY"
-
-# Delete a webhook
-curl -s -X DELETE "https://run.camelai.com/v2/webhooks/$WEBHOOK_ID" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY"
-```
-
 ## Event types
 
 | Event type | Trigger |
 | --- | --- |
-| `run.completed` | An agent run finished (`status: "completed"`) |
-| `run.failed` | An agent run failed (`status: "failed"`, includes `error`) |
-| `run.cancelled` | An agent run was aborted or cancelled |
-| `run.input_required` | A run paused waiting for human approval, question, or MCP elicitation |
-| `agent.dream_completed` | A memory consolidation pass finished writing `/workspace/MEMORY.md` |
+| `run.completed` | A run finished (`status: "completed"`) |
+| `run.failed` | A run failed (`status: "failed"`, includes `error`) |
+| `run.cancelled` | A run was aborted or cancelled |
+| `run.input_required` | A run paused waiting for human approval, a question, or an MCP elicitation (approval prompts can include `prompt.summary`) |
+| `agent.dream_completed` | A session's memory consolidation pass finished writing `/workspace/MEMORY.md` |
 | `voice.session.started` | A managed voice call started |
 | `voice.utterance` | A voice call recorded a speaker utterance |
-| `voice.agent.replied` | A voice call agent tool call completed |
+| `voice.agent.replied` | A voice call tool step completed |
 | `voice.session.ended` | A managed voice call ended |
-| `usage.recorded` | Usage was recorded for a metered voice call or model call |
+| `usage.recorded` | Usage was recorded for a metered voice call or model step |
 
 ## Payload envelope and headers
 
@@ -70,7 +89,7 @@ Every delivery is an HTTP `POST` with `Content-Type: application/json` and four 
 | `X-CamelRun-Delivery` | Unique event ID (`evt_...`) |
 | `X-CamelRun-Timestamp` | Unix timestamp in seconds (matches `t` in signature) |
 
-JSON payload shape:
+Subscriptions created on `/v3/webhooks` default to `schemaVersion: "v3"`. Pass `"schemaVersion": "v2"` at creation if your receiver expects the v2 payload format. The example below shows a `schemaVersion: "v2"` `run.completed` payload, where `agentId` and `agentKey` identify the session:
 
 ```json
 {
@@ -125,4 +144,4 @@ export function verifyCamelRunWebhook(
 }
 ```
 
-Deliveries that return HTTP 5xx (or fail at the network layer) are retried by the Cloudflare Queue consumer (up to 3 retries by default). Return any 2xx response quickly and process heavy work asynchronously, deduplicating on `id` (`X-CamelRun-Delivery`).
+Deliveries that return HTTP 5xx (or fail at the network layer) are retried automatically (up to 3 retries by default). Return any 2xx response quickly and process heavy work asynchronously, deduplicating on `id` (`X-CamelRun-Delivery`).

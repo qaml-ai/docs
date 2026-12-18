@@ -84,6 +84,13 @@ internals, how platform keys are routed).
   Zabriskie under CC BY 4.0, so keep the credit in the frame's caption; if the film is
   replaced, update the credit to match its music.
 
+camelRun pages use the v3 names (December 2026): **agent** (reusable instructions, model, tools; was "definition"),
+**session** (one conversation with history and files; was "agent"), **run**, **step** (prose; the API says "calls") and
+**person** (prose; API fields keep `actor`). REST and hosted MCP examples use `/v3/*` and `/v3/mcp`. Anything without a
+v3 operation (channels, voice, images, camelFS files, providers and keys, decisions, workflows, WebSocket, per-session
+MCP, OTel export) and the published SDKs and CLI stay on v2 and say so; check `docs/v3/openapi.json` in the runtime repo
+before moving one. `camelrun/v2-to-v3.mdx` holds the mapping table.
+
 ## camelBot documentation
 
 The **camelBot** tab (`camelbot/`, after camelRun) documents camelBot, the Discord
@@ -137,7 +144,8 @@ unused stub, so redirects are added to the renderer's own Worker entry
 script runs on `bun install` and before `dev`, `build` and `deploy`, and the same Worker
 entry serves the dev server and production. Today there is one redirect: `/docs/stream` and
 every path under it go permanently (301) to `https://camelai.com/stream`, the sales site's
-page for the retired Stream product, so old links still land somewhere useful. Don't add
+page for the retired Stream product, so old links still land somewhere useful. The renamed camelRun page `/docs/camelrun/definitions` (now `agents`) also redirects (301), keeping a trailing
+slash, a `.md`/`.mdx` suffix and the query string; add new renames to its `renamedSlugs` map in the script. Don't add
 pages under `stream/`; the redirect would hide them. If an open-mdx-docs update changes the
 Worker entry, the script stops with an error instead of skipping the redirect.
 

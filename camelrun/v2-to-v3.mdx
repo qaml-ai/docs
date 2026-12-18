@@ -1,0 +1,94 @@
+---
+title: 'Moving from camelRun v2 to v3'
+sidebarTitle: 'Moving from v2'
+description: 'Move camelRun v2 integrations to v3 one at a time. Map definitions to agents, agents to sessions, and update REST and hosted MCP paths safely.'
+---
+
+[View as Markdown](https://camelai.com/docs/camelrun/v2-to-v3.md)
+
+The v2 API keeps working. Both v2 and v3 share the same tenant, conversation history, files, billing, and API keys, so you can move one integration at a time. Keep calling v2 until you change how your client addresses agents and sessions.
+
+<Warning>
+Do not replace `/v2/` with `/v3/` across your codebase. In v2, `/v2/agents/{idOrKey}` addresses a **session**, while in v3, `/v3/agents/{idOrSlug}` addresses a reusable **agent** template. A path-prefix replacement targets the wrong objects.
+</Warning>
+
+If you are coming from the retired v1 API (`/v1/*` returns `410 V1_OPERATION_RETIRED`), see [Migrating from v1 to v2](/camelrun/v1-to-v2) first.
+
+## The new names
+
+| v2 | v3 | Meaning |
+| --- | --- | --- |
+| Definition | **Agent** | Reusable instructions, model, tools, and defaults (`agent_...`) |
+| Agent | **Session** | One ongoing conversation or job with history and files (`agt_...`) |
+| Run | **Run** | One prompt execution in a session (unchanged) |
+| Model or tool call | **Step** | One model or tool step in prose; API and MCP still use `calls`, `/calls`, and `list_calls` |
+| End user / actor | **Person** | A person interacting with a session in prose; API fields (`actor`, `actors`, `X-CamelRun-Actor`) stay unchanged |
+
+## Endpoint and field mapping
+
+| v2 | v3 |
+| --- | --- |
+| Definition at `/v2/definitions/{slug}` | Agent at `/v3/agents/{idOrSlug}` |
+| Agent at `/v2/agents/{idOrKey}` | Session at `/v3/sessions/{idOrKey}` |
+| `PUT /v2/definitions/help` | `POST /v3/agents` with `slug: "help"` to create. Use `PUT` to replace or `PATCH` to edit the agent. |
+| `PUT /v2/agents/ticket-41` with `definition: "help"` | `POST /v3/sessions` with `{"key":"ticket-41","agent":"help"}` to create |
+| `POST /v2/agents/ticket-41/runs` | `POST /v3/sessions/ticket-41/runs` or `/messages` |
+| Run's `agentId` | `sessionId` with the same `agt_` ID |
+| Agent's `definition` or run's `definitionSlug` | Session or run's `agent` (slug), `agentId` (stable ID), and `agentName` (display name) |
+| Indexed run's `runId` | `id` and `runId` carry the same value |
+| Run filters `agent` and `definitionSlug` | `session` and `agent` (`agentSlug` alias), respectively. Use `agentId` for one exact agent. |
+| `agentMs` and `agentTimeUsd` | `activeMs` and `activeTimeUsd` |
+| `agentToken` | `sessionToken` with the same `agt_tok_` format and permissions |
+| `definition_not_found` / `agent_not_found` | `agent_not_found` / `session_not_found` |
+| MCP `/mcp` or `/v2/mcp` | Separate `/v3/mcp` catalog. Refresh tool discovery. Old `get_agent` becomes `get_session`. |
+
+## Migration steps
+
+1. **Read each agent by slug and store its `agent_` ID.** Call `GET /v3/agents/{slug}` (or create new agents with `POST /v3/agents`) and save the returned `agent_...` ID. Changing an agent's display `name` with `PATCH /v3/agents/{idOrSlug}` preserves both its `id` and `slug`. Deleting an agent keeps its sessions and their original `agentId`; reusing a deleted slug creates a different agent with a new ID.
+2. **Keep using your existing session keys and IDs.** Address existing sessions at `/v3/sessions/{idOrKey}` with the same keys and `agt_...` IDs. Sessions created before stable agent IDs remain unassigned: because a slug can be reused, v3 keeps the recorded slug in `agent` and leaves `agentId`, `agentName`, and `agentRevision` null. Legacy inline sessions also have `agent: null`. Find these sessions with `GET /v3/sessions?agent=unassigned`. Only new inline v3 sessions (created via `POST /v3/sessions` without `agent`) create an **Untitled agent**.
+3. **Send prompts to the session and check `status` and `state`.** Send prompts to `POST /v3/sessions/{session}/messages` or `/runs` with `idempotencyKey` in the JSON body. Check the run's `status` (`queued`, `running`, `input_required`, `completed`, `failed`, or `cancelled`) for success or failure. Use session `state` (`active`, `waiting`, `queued`, `idle`, `deleting`) for current work, and filter lists with `GET /v3/sessions?state=waiting` to find sessions that need an answer. Session detail (`GET /v3/sessions/{session}`) keeps the runtime `status` field (`running` or `idle`) where available. On `POST /v3/sessions`, use a stable `key` or `Idempotency-Key` header for retries; wait for `Retry-After` on `409 session_creation_pending`, and watch for `409 idempotency_conflict` if a key is reused with different settings.
+
+## Visibility, permissions, and unchanged contracts
+
+- **Session list visibility**: Channel and hosted MCP conversations remain visible by default in `GET /v3/sessions`. Legacy forks with custom keys can also appear because v2 recorded no way to distinguish them from ordinary sessions. Pass `includeSystem=true` to see forks with generated keys and other recognized system sessions.
+- **Unchanged headers, claims, and builtins**: Existing tool identity JWT claims (`agent`, `definition`, `client_id`), `X-CamelRun-Agent`, API key scope names, and workflow and codemode builtins (`wf.agent`, `delegate`, etc.) keep their existing meaning. Anthropic, OpenAI, and AgentCore contracts stay unchanged.
+- **Access rules**: Full-access tenant keys (`cr_live_...`) work on both v2 and v3. In v3, a restricted tenant key with only session permissions (`agent:*`) has no session binding and cannot manage agents, create or access sessions, or query their runs. Use the session's own `sessionToken` (`agt_tok_...`) for single-session reads, runs, and answers.
+- **Endpoints that stay on v2 for now**: `camelFS` repositories and file operations (`/v2/repos/*`), channels (`/v2/channels`), voice and voice calls (`/v2/voice/*`, `/v2/transcriptions`, `/v2/speech`, `/v2/voices/*`), images (`/v2/images/*`, `/v2/moderations/images`), providers, key scopes, and API tokens (`/v2/providers`, `/v2/key-scopes`, `/v2/tokens`), decisions (`POST /v2/decisions`), workflows (`/v2/agents/:idOrKey/workflows`), per-session MCP (`/v2/agents/:idOrKey/mcp`), WebSockets (`/v2/agents/:idOrKey/ws`), health (`/v2/health`), JWKS (`/v2/.well-known/jwks.json`), and billing credits/checkout stay on `/v2`. In v2 paths a session is called an agent.
+
+## Moving to v3 today: REST and hosted MCP
+
+The published TypeScript SDK (`@camelai/run` 2.0.1), Python SDK (`camelai-run` 2.0.0), and CLI (`@camelai/camelrun` 2.0.1) still call v2 endpoints for now, where `agent` in code means a session. You can keep using them alongside v3 while migrating your services.
+
+To call v3 today, use the REST API at `https://run.camelai.com/v3` or hosted MCP at `https://run.camelai.com/v3/mcp`.
+
+### Resume an existing session over v3 REST
+
+Because v2 and v3 share the same sessions and keys, you can read and continue an existing session immediately over `/v3`:
+
+```bash
+# Read an existing session by key
+curl -sfS "https://run.camelai.com/v3/sessions/ticket-41" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq '{id, key, agent, agentId, state}'
+
+# Continue the conversation
+curl -sfS -X POST "https://run.camelai.com/v3/sessions/ticket-41/messages" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prompt": "Continue",
+    "wait": true
+  }' | jq '{id, sessionId, status, text}'
+```
+
+### Switch hosted MCP to `/v3/mcp`
+
+Point your MCP client at `https://run.camelai.com/v3/mcp` and refresh tool discovery so your client picks up the v3 tool names (`create_agent`, `create_session`, `get_session`, `list_sessions`, `send_message`, `list_calls`, and more):
+
+```bash
+claude mcp add --transport http camelrun https://run.camelai.com/v3/mcp
+codex mcp add camelrun --url https://run.camelai.com/v3/mcp && codex mcp login camelrun
+```
+
+The v2 hosted MCP catalog remains available at `https://run.camelai.com/mcp` and `https://run.camelai.com/v2/mcp`.
+
+See [Agents](/camelrun/agents), [Concepts](/camelrun/concepts), and [REST and WebSocket API](/camelrun/api) for full details.

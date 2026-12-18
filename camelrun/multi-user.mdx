@@ -1,16 +1,18 @@
 ---
-title: 'Multi-user apps on camelRun v2: identity, actors, key scopes, and spend caps'
+title: 'Multi-user apps on camelRun: sessions, people, and spend caps'
 sidebarTitle: 'Multi-user apps'
-description: 'Isolate users in a multi-tenant app on camelRun v2 using keyed agents, toolIdentity, run actors, per-user keyScopes, and spendLimitUsd.'
+description: 'Isolate people in a multi-tenant app on camelRun using keyed sessions, toolIdentity, run actors, per-customer keyScopes, and spendLimitUsd.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/multi-user.md)
 
-When your application serves many end users on one camelRun v2 tenant, combine five primitives to keep each user's conversations, tools, provider keys, and spending isolated.
+When your application serves many people on one camelRun tenant, combine five primitives to keep each person's conversations, tools, provider keys, and spending isolated.
 
-## 1. Key agents per user or conversation
+## 1. Key sessions per person or conversation
 
-Give each user or thread its own agent key and, when file tools or bash are enabled, its own CamelFS repository:
+Give each person or thread its own session key and, when file tools or bash are enabled, its own CamelFS repository. Over REST, create sessions with `POST /v3/sessions` and ensure a session has a repository with `PUT /v3/sessions/{session}/repo` (standalone repository creation at `/v2/repos` stays on the v2 API for now).
+
+The TypeScript SDK (`@camelai/run`) calls the v2 API for now, where a session is called an `agent` and an agent is called a `definition`:
 
 ```ts
 const repo = await client.repos.create({ name: `user-${user.id}-workspace` });
@@ -28,7 +30,7 @@ const agent = await client.agents.upsert(`user-${user.id}-assistant`, {
 
 ## 2. Pass `actor` on every run and input response
 
-When multiple collaborators share one agent (for example a shared project builder or team channel), pass `actor` on `POST /v2/agents/:idOrKey/runs` using your tenant API key:
+When multiple people share one session (for example a shared project builder or team channel), pass `actor` on `POST /v3/sessions/{session}/runs` (or `POST /v3/sessions/{session}/messages`) using your tenant API key. In the TypeScript SDK (v2 API):
 
 ```ts
 const run = await agent.run(prompt, {
@@ -40,19 +42,21 @@ const run = await agent.run(prompt, {
 
 What `actor` enforces:
 
-- **Signed MCP identity**: Signed runtime JWTs (`auth: { type: "runtime" }`) include both `sub` (the agent's `toolIdentity.subject`) and `act` (the run's `actor`). Your MCP server knows both which agent owner is configured and which authenticated app user triggered this run.
+- **Signed MCP identity**: Signed runtime JWTs (`auth: { type: "runtime" }`) include both `sub` (the session's `toolIdentity.subject`) and `act` (the run's `actor`). Your MCP server knows both which session owner is configured and which authenticated person triggered this run.
 - **Steer isolation**: A `whileRunning: "steer"` request from a different `actor` cannot hijack an active run; camelRun automatically queues it as its own run.
-- **Batch isolation**: Runs with an `actor` always execute individually, never merged into another user's batch.
-- **Input ownership**: Only a tenant credential supplying the matching `actor` can answer pending inputs created by that run (`POST /v2/agents/:idOrKey/inputs/:inputId`). Any other caller receives `403 input_actor_mismatch`.
-- **Tenant-only**: Passing `actor` with an agent-scoped token (`agt_tok_...`) is rejected with `403 forbidden`.
+- **Batch isolation**: Runs with an `actor` always execute individually, never merged into another person's batch.
+- **Input ownership**: Only a tenant credential supplying the matching `actor` can answer pending inputs created by that run (`POST /v3/sessions/{session}/inputs/{inputId}`). Any other caller receives `403 input_actor_mismatch`.
+- **Tenant-only**: Passing `actor` with a session token (`agt_tok_...`) is rejected with `403 forbidden`.
 
-## 3. Authenticate tool calls with `toolIdentity` and runtime JWTs
+camelRun indexes run actors into people records that you can query with `GET /v3/people`, `GET /v3/sessions?personId=...`, and `GET /v3/runs?personId=...`. See [Usage and observability](/camelrun/observability).
 
-Never pass user IDs or organization IDs as tool parameters that the model fills in. Instead, configure `toolIdentity: { subject, context }` when upserting the agent and set `auth: { type: "runtime" }` on your MCP server. Your server verifies the Ed25519 JWT against `GET /v2/.well-known/jwks.json` and reads `sub`, `act`, `ctx`, `tenant`, and `agent` from verified claims. See [Tools](/camelrun/tools#verifying-runtime-tool-identity-jwts).
+## 3. Authenticate tool steps with `toolIdentity` and runtime JWTs
 
-## 4. Per-user BYOK with key scopes
+Never pass person IDs or organization IDs as tool parameters that the model fills in. Instead, configure `toolIdentity: { subject, context }` when creating the session and set `auth: { type: "runtime" }` on your MCP server. Your server verifies the Ed25519 JWT against `GET /v2/.well-known/jwks.json` (this JWKS endpoint stays on the v2 API for now) and reads `sub`, `act`, `ctx`, `tenant`, and `agent` (the session ID) from verified claims. See [Tools](/camelrun/tools#verifying-runtime-tool-identity-jwts).
 
-If your customers bring their own OpenAI, Anthropic, Gemini, or OpenRouter keys, store each customer's keys under their own `keyScope`:
+## 4. Per-customer BYOK with key scopes
+
+If your customers bring their own OpenAI, Anthropic, Gemini, or OpenRouter keys, store each customer's keys under their own `keyScope`. Key scope endpoints stay on the v2 API for now:
 
 ```bash
 curl -s -X PUT "https://run.camelai.com/v2/key-scopes/org_42/providers/anthropic" \
@@ -61,13 +65,13 @@ curl -s -X PUT "https://run.camelai.com/v2/key-scopes/org_42/providers/anthropic
   -d '{"apiKey": "sk-ant-..."}'
 ```
 
-Then set `keyScope: "org_42"` when upserting the agent (`PUT /v2/agents/:key`) or on individual runs (`POST /v2/agents/:idOrKey/runs`). Scoped agents never fall back to your platform keys.
+Then set `keyScope: "org_42"` when creating the session (`POST /v3/sessions`, or `PUT /v2/agents/:key` in v2, where a session is called an agent) or on individual runs (`POST /v3/sessions/{session}/runs`). Scoped sessions never fall back to your platform keys.
 
 ## 5. Enforce customer spend limits in your application
 
-camelRun v2 does not maintain per-end-user wallets inside the runtime (`/v1/end-users/*` was removed). Instead:
+camelRun does not maintain per-person wallets inside the runtime (`/v1/end-users/*` was removed in v2). Instead:
 
-1. Check your user's remaining allowance or credit balance in your own database before starting a run.
-2. Pass that remaining budget as `spendLimitUsd` on `POST /v2/agents/:idOrKey/runs` (must use `whileRunning: "queue"`).
-3. When the run finishes (or via `run.completed` / `usage.recorded` webhooks), deduct `run.usage.costUsd` from the user's balance in your database.
-4. Use `PATCH /v2/agents/:idOrKey/spend-limit` to adjust an agent's overall cap safely while idle.
+1. Check the person's remaining allowance or credit balance in your own database before starting a run.
+2. Pass that remaining budget as `spendLimitUsd` on `POST /v3/sessions/{session}/runs` (must use `whileRunning: "queue"`).
+3. When the run finishes (or via `run.completed` / `usage.recorded` webhooks), deduct `run.usage.costUsd` from the person's balance in your database.
+4. Use `PATCH /v3/sessions/{session}/spend-limit` (passing `spendLimitUsd` and `expectedSpendLimitUsd`) to adjust a session's overall cap safely while idle.

@@ -1,17 +1,17 @@
 ---
-title: 'Self-host camelRun v2 on Cloudflare or celld'
+title: 'Self-host camelRun on Cloudflare or celld'
 sidebarTitle: 'Self-hosting'
-description: 'Deploy the MIT-licensed camelRun v2 runtime to your own Cloudflare account with Wrangler, or run it experimentally on your own machines with celld.'
+description: 'Deploy the MIT-licensed camelRun runtime to your own Cloudflare account with Wrangler, or run it experimentally on your own machines with celld.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/self-hosting.md)
 
-The current camelRun v2 source is open source under the [MIT License](https://github.com/qaml-ai/run/blob/main/LICENSE). If you deploy an older release, see the license included with that release.
+The current camelRun source is open source under the [MIT License](https://github.com/qaml-ai/run/blob/main/LICENSE). If you deploy an older release, see the license included with that release.
 
 The runtime runs natively on **Cloudflare** with zero external database servers to operate:
 
-- **Cloudflare Workers:** The API Worker (`v2/worker`, Hono `/v2/*` and `/mcp`), the QuickJS codemode Worker (`v2/codemode-sandbox`), the SVG renderer Worker (`v2/svg-renderer`), and the optional edge router/console (`v2/ingress`).
-- **SQLite Durable Objects:** `TenantDO` (keys, billing ledger, definitions, skills, agent index, repos, webhooks, channels), `AgentDO` (the `pi-durable` agent loop and per-agent SQLite state), `ChannelDO` (native Telegram, Slack, email, and HTTP channel webhook ingestion, pairing, access control, rate limits, ordered outbox, and 14-day event logs), `CamelfsLineageDO` (versioned `camelFS` commits and trees with R2 outbox), `CamelfsContainerDO` (workspace container lifecycle), `VoiceCallDO`, `SignupGuardDO`, and `CodemodeSandbox`.
+- **Cloudflare Workers:** The API Worker (`v2/worker`, Hono `/v3/*`, `/v2/*`, `/v3/mcp`, and `/mcp`), the QuickJS codemode Worker (`v2/codemode-sandbox`), the SVG renderer Worker (`v2/svg-renderer`), and the optional edge router/console (`v2/ingress`).
+- **SQLite Durable Objects:** `TenantDO` (keys, billing ledger, agents, skills, session index, repos, webhooks, channels), `AgentDO` (the `pi-durable` run loop and per-session SQLite state), `ChannelDO` (native Telegram, Slack, email, and HTTP channel webhook ingestion, pairing, access control, rate limits, ordered outbox, and 14-day event logs), `CamelfsLineageDO` (versioned `camelFS` commits and trees with R2 outbox), `CamelfsContainerDO` (workspace container lifecycle), `VoiceCallDO`, `SignupGuardDO`, and `CodemodeSandbox`.
 - **Cloudflare R2:** `MEDIA_BUCKET` (images, media, audio, raw inbound email, and outbound channel files) and `CAMELFS_BUCKET` (`camelFS` immutable blobs).
 - **Cloudflare Queues:** `EVENTS_QUEUE` for async webhooks and channel replies.
 - **Cloudflare Email Routing and Email Service (optional):** Enables native `email` channels when `CHANNEL_EMAIL_DOMAIN` and the `CHANNEL_EMAIL` `send_email` binding are configured.
@@ -24,7 +24,7 @@ The runtime runs natively on **Cloudflare** with zero external database servers 
 
 - A Cloudflare account with **Durable Objects (SQLite)**, **R2**, **Queues**, **Containers**, **Browser Rendering**, **Workers AI**, **Images**, and **Analytics Engine**.
 - **Node 22+** and **Go 1.24+** (for building and testing from the `v2/` directory of `qaml-ai/run`).
-- Model provider API keys (set per tenant via `PUT /v2/providers/:provider`, or as Worker secrets for platform keys).
+- Model provider API keys (set per tenant via `PUT /v2/providers/:provider`, which stays on the v2 API for now, or as Worker secrets for platform keys).
 
 ### 2. Customize Wrangler configs
 
@@ -66,7 +66,7 @@ npx wrangler deploy -c svg-renderer/wrangler.jsonc
 npx wrangler deploy -c worker/wrangler.production.jsonc
 ```
 
-Verify `/v2/health` and bootstrap your first tenant with `X-Admin-Key`:
+Verify `/v2/health` and bootstrap your first tenant with `X-Admin-Key` (health and tenant administration endpoints stay on the v2 API for now):
 
 ```bash
 curl -sfS "https://<your-host>/v2/health"
@@ -112,7 +112,7 @@ npm run build:self-host
 You can run the same Cloudflare-native codebase outside Cloudflare on your own Linux machines using either plain **`workerd` + Docker** (`npm run build:self-host:workerd`) or **[celld](https://github.com/denoland/celld)** (`celld dev self-host/wrangler.celld.jsonc`). On `celld`, the v2 API runs today while container sandbox support is still in progress.
 
 <Note>
-Running camelRun v2 outside Cloudflare (`workerd` + Docker or `celld`) is experimental and is not yet a packaged turnkey distribution. For production deployments today, use hosted camelRun at `https://run.camelai.com` or deploy directly to your own Cloudflare account with Wrangler.
+Running camelRun outside Cloudflare (`workerd` + Docker or `celld`) is experimental and is not yet a packaged turnkey distribution. For production deployments today, use hosted camelRun at `https://run.camelai.com` or deploy directly to your own Cloudflare account with Wrangler.
 </Note>
 
 See [Configuration](/camelrun/configuration) for the full list of Worker bindings, secrets, and environment variables.

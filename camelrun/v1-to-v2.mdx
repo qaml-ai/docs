@@ -30,7 +30,7 @@ camelRun v2 is a clean-sheet replacement for v1 built on **Cloudflare Workers, S
 | **TypeScript SDK** | `new Agents()`, `tool()`, `schema.*` | `new CamelRun({ baseUrl, apiKey })`, `defineTool()`, `client.agents.upsert()`, `client.repos.*` |
 | **Definitions** | `def_...` revisions with `apply: "all"` | Slug-keyed `PUT /v2/definitions/:slug` |
 | **Built-in suites** | `ask_user`, `js_exec`, `schedule`, `generate_image` | `files`, `images` (`render_image`), `browser`, `bash`, `codemode`, `delegate`, `workflows`, `web_search`, `web_fetch`, `human` (`ask_human`), `skills`, `tool_search` |
-| **Workspaces / CLI / account zip export** | `/v1/workspaces`, `@camelai/camelrun`, `/v1/account/export` | Removed in v2. Use `/v2/usage`, `/v2/billing`, `/v2/repos/:repoId/read-all`, and `/v2/agents/:idOrKey/history` directly |
+| **Workspaces / account zip export** | `/v1/workspaces`, `/v1/account/export` | Removed in v2. The CLI (`@camelai/camelrun`) is now a v2 CLI (2.x), so update it with the SDK. Use `/v2/usage`, `/v2/billing`, `/v2/repos/:repoId/read-all`, and `/v2/agents/:idOrKey/history` directly |
 
 ## 1. Update SDK initialization and tools
 
