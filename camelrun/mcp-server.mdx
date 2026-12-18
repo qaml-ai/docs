@@ -1,17 +1,17 @@
 ---
-title: 'camelRun MCP server: hosted tenant and per-agent reference'
+title: 'camelRun MCP server: hosted tenant and per-session reference'
 sidebarTitle: 'MCP server'
-description: 'Connect Claude Code, Codex, Claude, or any MCP client to camelRun at /mcp or per-agent at /v2/agents/:idOrKey/mcp, with tool, scope, and goal reference.'
+description: 'Connect Claude Code, Codex, Claude, or any MCP client to camelRun at /v3/mcp or per-session at /v2/agents/:idOrKey/mcp, with tool and scope reference.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/mcp-server.md)
 
-camelRun serves two Streamable HTTP MCP servers so you can manage your account or talk directly to individual agents from Claude Code, Codex, Claude, Cursor, or any MCP client.
+camelRun serves two Streamable HTTP MCP servers so you can manage your team or talk directly to individual sessions from Claude Code, Codex, Claude, Cursor, or any MCP client.
 
 | Server | URL | Auth | Purpose |
 | --- | --- | --- | --- |
-| **Hosted tenant MCP** | `https://run.camelai.com/mcp` (also `/v2/mcp`) | OAuth sign-in or tenant API key (`cr_live_...`) | Manage agents, definitions, runs, goals, evals, repositories, stores, credentials, channels, webhooks, voice calls, media, and settings |
-| **Per-agent MCP** | `https://run.camelai.com/v2/agents/<idOrKey>/mcp` | OAuth sign-in, tenant API key (`cr_live_...`), or scoped agent token (`agt_tok_...`) | Talk to one durable agent through a single `message` tool while keeping the agent's own tools private |
+| **Hosted tenant MCP** | `https://run.camelai.com/v3/mcp` (v2 catalog at `/mcp` and `/v2/mcp`) | OAuth sign-in or tenant API key (`cr_live_...`) | Manage agents, sessions, runs, steps, schedules, issues, people, goals, slot history, analytics SQL, models, and webhooks (plus v2-only tools on `/mcp` and `/v2/mcp`) |
+| **Per-session MCP** | `https://run.camelai.com/v2/agents/<idOrKey>/mcp` | OAuth sign-in, tenant API key (`cr_live_...`), or scoped session token (`agt_tok_...`) | Talk to one session through a single `message` tool while keeping the session's own tools private |
 
 ## Connect to camelRun
 
@@ -20,29 +20,31 @@ camelRun serves two Streamable HTTP MCP servers so you can manage your account o
 Connect from Claude Code or Codex using OAuth sign-in:
 
 ```bash
-claude mcp add --transport http camelrun https://run.camelai.com/mcp
+claude mcp add --transport http camelrun https://run.camelai.com/v3/mcp
 # Then run /mcp in Claude Code to sign in
 
-codex mcp add camelrun --url https://run.camelai.com/mcp && codex mcp login camelrun
+codex mcp add camelrun --url https://run.camelai.com/v3/mcp && codex mcp login camelrun
 ```
 
-For **Claude** (`claude.ai` and the desktop app), open **Settings**, **Connectors**, **Add custom connector**, and enter `https://run.camelai.com/mcp` (or `https://run.camelai.com/v2/mcp`).
+For **Claude** (`claude.ai` and the desktop app), open **Settings**, **Connectors**, **Add custom connector**, and enter `https://run.camelai.com/v3/mcp`.
 
 For **Cursor** and other clients configured with JSON:
 
 ```json
-{ "mcpServers": { "camelrun": { "url": "https://run.camelai.com/mcp" } } }
+{ "mcpServers": { "camelrun": { "url": "https://run.camelai.com/v3/mcp" } } }
 ```
 
-You can also authenticate with a tenant API key (`Authorization: Bearer $CAMELRUN_API_KEY`) instead of OAuth. See [Authentication](/camelrun/authentication) for credential types.
+The v2 catalog at `https://run.camelai.com/mcp` and `https://run.camelai.com/v2/mcp` keeps working (including for tools not yet in v3); refresh tool discovery in your client after switching to `/v3/mcp`.
+
+You can also authenticate with a tenant API key (`Authorization: Bearer $CAMELRUN_API_KEY`) instead of OAuth. See [Authentication](/camelrun/authentication) for credential types and [Moving from v2](/camelrun/v2-to-v3) for v2-to-v3 name changes.
 
 <Warning>
-Never write an API key or agent token directly into an MCP config file, because config files are often committed. Reference an environment variable instead.
+Never write an API key or session token directly into an MCP config file, because config files are often committed. Reference an environment variable instead.
 </Warning>
 
-### Per-agent MCP
+### Per-session MCP
 
-Every agent is its own Streamable HTTP MCP server at `https://run.camelai.com/v2/agents/<idOrKey>/mcp`.
+Each session is its own Streamable HTTP MCP server at `https://run.camelai.com/v2/agents/<idOrKey>/mcp`. This endpoint is v2 for now, so the URL path says `agents` (in v2 paths a session is called an agent).
 
 Claude Code:
 
@@ -50,72 +52,114 @@ Claude Code:
 claude mcp add --transport http support https://run.camelai.com/v2/agents/<idOrKey>/mcp
 # then /mcp in Claude Code to sign in; or skip signing in with a token from your environment:
 claude mcp add --scope project --transport http support https://run.camelai.com/v2/agents/<idOrKey>/mcp \
-  --header 'Authorization: Bearer ${SUPPORT_AGENT_TOKEN}'
+  --header 'Authorization: Bearer ${SUPPORT_SESSION_TOKEN}'
 ```
 
-The single quotes keep `${SUPPORT_AGENT_TOKEN}` as written so the project's `.mcp.json` stores the variable name and Claude Code reads the value from your environment.
+The single quotes keep `${SUPPORT_SESSION_TOKEN}` as written so the project's `.mcp.json` stores the variable name and Claude Code reads the value from your environment.
 
-For **Claude** (`claude.ai` and the desktop app), open **Settings**, **Connectors**, **Add custom connector**, and enter the agent's URL. For **Cursor** and other JSON clients:
+For **Claude** (`claude.ai` and the desktop app), open **Settings**, **Connectors**, **Add custom connector**, and enter the session's URL. For **Cursor** and other JSON clients:
 
 ```json
 { "mcpServers": { "support": { "url": "https://run.camelai.com/v2/agents/<idOrKey>/mcp" } } }
 ```
 
-## Per-agent MCP behavior
+## Per-session MCP behavior
 
-Each agent MCP endpoint exposes one tool, `message`: it sends the agent a message and returns the agent's reply. The agent's own tools stay its own.
+Each session MCP endpoint exposes one tool, `message`: it sends the session a message and returns the reply. The session's own tools stay private.
 
-- **One conversation:** A message joins the agent's history just like a prompt sent to `POST /v2/agents/:idOrKey/runs`, alongside messages from the API, the console, and channels. There are no threads per caller; give each caller its own agent for separate conversations. Each message is a run, limited and billed as a prompt is.
-- **Who may call it:** Whatever may prompt the agent: its own scoped token (`agentToken`, `agt_tok_...`), a tenant API key (`cr_live_...`), or OAuth sign-in. A `401` names the agent's protected-resource metadata (`/.well-known/oauth-protected-resource/v2/agents/<idOrKey>/mcp`), so clients sign in the same way as with the hosted tenant MCP server. Other tenants' tokens get `404`.
-- **Tool description:** Names the agent and, when the agent is created from a [definition](/camelrun/definitions) with a `description` (1-1,000 characters, such as `"description": "Answers questions about orders and refunds."`), says what it is for. The system prompt is never shown.
-- **Long turns:** A call lasts as long as the turn. It sends progress notifications as the agent works (its text as it streams, each tool it uses, and a heartbeat every 20 seconds), so clients that reset their timeout on progress keep waiting. A caller disconnecting does not stop the turn.
-- **Retries:** Pass `requestId` so sending the same text with the same ID again is treated as the same message, never sent twice, and returns its reply (waiting for it if it is still running). A call your client sends again in the same session is recognized even without `requestId`.
-- **Busy agents:** A message to a working agent queues behind its current turn, just like a prompt. Once `32` requests are open, the call fails with `The agent is busy: …`.
-- **Human input:** When the turn [waits on a person](/camelrun/human-input) and the client supports elicitation, the question, approval, form, or page appears in the client, and the answer resumes the turn. Otherwise the call ends with a result listing what the agent waits on (`structuredContent.status` is `input_required`) and how to answer it; once answered, repeating the same call (same text and `requestId`) returns the reply. Sending a new message instead sets the pending inputs aside.
+- **One conversation:** A message joins the session's history just like a prompt sent to `POST /v3/sessions/{session}/runs` (or `POST /v2/agents/:idOrKey/runs`), alongside messages from the API, the console, and channels. There are no threads per caller; give each caller its own session for separate conversations. Each message is a run, limited and billed as a prompt is.
+- **Who may call it:** Whatever may prompt the session: its own scoped session token (`sessionToken` in v3, `agentToken` in v2, formatted `agt_tok_...`), a tenant API key (`cr_live_...`), or OAuth sign-in. A `401` names the session's protected-resource metadata (`/.well-known/oauth-protected-resource/v2/agents/<idOrKey>/mcp`), so clients sign in the same way as with the hosted tenant MCP server. Other tenants' tokens get `404`.
+- **Tool description:** Names the session and, when the session is created from an [agent](/camelrun/agents) with a `description` (1-1,000 characters, such as `"description": "Answers questions about orders and refunds."`), says what it is for. The system prompt is never shown.
+- **Long turns:** A call lasts as long as the turn. It sends progress notifications as the session works (its text as it streams, each tool it uses, and a heartbeat every 20 seconds), so clients that reset their timeout on progress keep waiting. A caller disconnecting does not stop the turn.
+- **Retries:** Pass `requestId` so sending the same text with the same ID again is treated as the same message, never sent twice, and returns its reply (waiting for it if it is still running). A call your client sends again in the same MCP connection is recognized even without `requestId`.
+- **Busy sessions:** A message to a working session queues behind its current turn, just like a prompt. Once `32` requests are open, the call fails with `The agent is busy: …`.
+- **Human input:** When the turn [waits on a person](/camelrun/human-input) and the client supports elicitation, the question, approval, form, or page appears in the client, and the answer resumes the turn. Otherwise the call ends with a result listing what the session waits on (`structuredContent.status` is `input_required`) and how to answer it; once answered, repeating the same call (same text and `requestId`) returns the reply. Sending a new message instead sets the pending inputs aside.
 - **Errors:** Failed runs, spend limits, model errors, and refused requests return as tool errors carrying the runtime's message.
 
-## Agents, definitions, and runs
+## Agents, sessions, and runs
 
-Connect to `/mcp` or `/v2/mcp` with a tenant API key (`cr_live_...`) or a tenant-scoped OAuth 2.1 grant to create, configure, and inspect agents and definitions:
+Connect to `https://run.camelai.com/v3/mcp` with a full-access tenant API key (`cr_live_...`) or a tenant-scoped OAuth 2.1 grant. Supply path parameters and query or JSON fields as top-level tool arguments, for example `send_message({ session: "ticket-41", prompt: "Continue" })`. Every read tool and `query_sql` returns `scope`, `coverage`, and `nextCursor` (`string` or `null`) alongside its result. MCP responses omit `sessionToken` and generated webhook signing secrets.
 
-- **Account (`whoami`):** Returns the same tenant projection as `GET /v2/me` (including `anthropicIdentity` IDs and, when Teams is enabled on a console or OAuth session, `accountId`, `team`, and `teamCount`), plus `defaultModel`, `url`, `agentCount`, and `next_step`.
-- **Definitions (`upsert_definition`):** Supports the full `PUT /v2/definitions/:slug` configuration fields (`thinkingLevel`, `toolIdentity`, `builtinTools`, `network`, `webTools`, `webProviders`, `approvalRequired`, `memoryStores`, `historyStores`, `browser`, `search`, `workspace`, `sandbox`, `delegateRoster`, `delegate`, `workflowRoster`, `verify`, `dreaming.instructions`/`budgetUsd`, `tools[].client`), create-only `ifNoneMatch: "*"` (`412 definition_exists`), and `secretsFrom` to carry matching redacted secrets across slugs. See [Definitions](/camelrun/definitions).
-- **Agents (`create_agent`, `upsert_agent`, `start_agent`, `configure_agent`, `get_agent`):**
-  - Set `webProviders` on create, upsert, start, or configure, and read it with `get_agent`. The agent order overrides the account order. Disabling web tools at either level turns off `web_search`, `web_fetch`, `web_extract`, and `web_screenshot`. See [Tools](/camelrun/tools).
-  - `create_agent` accepts the same `browser` setting as `upsert_agent`, `start_agent`, and `configure_agent`, for example `{"provider":"browser-use","timeoutMinutes":45}`.
-  - `upsert_agent` and `start_agent` accept the full configuration field set of `PUT /v2/agents/:key`, `definition` inheritance, `ifNoneMatch: "*"` (`412 agent_exists`), and `githubRepos[].credential` without exposing `agentToken`.
-  - `configure_agent` patches any configuration field (including `githubRepos`, `sandbox`, `network`, stores, and `verify`) or performs idle compare-and-swap updates via `expectedModel` / `expectedSpendLimitUsd`, returning the same redacted view as `GET /v2/agents/:idOrKey` (`get_agent`).
-- **Agent listings (`list_agents`, `definition_agents`):** Accept `order: "id" | "recent"`, keep `failures24h`, and return bounded valid JSON (up to 40 KB) with adjusted `nextCursor` pagination.
-- **Credentials and approvals over OAuth:** Attaching or detaching native credentials, including creating an agent from a definition with credentials, requires `credential:write`. Use `credentials: []` to clear direct attachments. You can also authorize a remote MCP server by bearer credential key (see [Tools](/camelrun/tools)). `githubRepos[].credential` still requires an admin's OAuth grant. Tenant-wide OAuth grants and tenant API keys count as trusted responders on `answer_input` (matching per-agent MCP).
+- **Access rules:** Full-access team keys work on both v2 and v3. In v3, a restricted tenant key with only session permissions (`agent:*`) has no session binding, so it cannot manage agents, create or access sessions, or query their runs; use the session's own `agt_tok_...` token for single-session reads, runs, and answers (`agent:read`, `agent:run`, `agent:input`). With OAuth, the `agents` grant covers plain configurations, session creation, forks, and slot history. Also grant `credential:write` to attach or detach stored credentials, change or delete agent defaults that use them, or create or fork a session that inherits them (including credential references for MCP servers and GitHub repositories).
+- **Errors:** Missing agents return `404 agent_not_found` and missing sessions return `404 session_not_found`.
 
-### Delegated child runs
+### Agents
 
-Call `get_run({ agent: "tour", runId, include: "children" })` for a snapshot of child runs with their `agentId`, `agentKey`, `runId`, and `status`. Pass `nextChildOffset` as `childOffset` for another page. The reply includes each child's `costUsd`, the parent's `costUsd`, and `treeCostUsd` for the parent and all pages combined.
+Manage reusable agent templates (`agent_...`). See [Agents](/camelrun/agents).
 
-### Per-response usage and swarm costs
+- **`create_agent`** (`POST /v3/agents`): Create an agent with required `slug`, optional display `name` (defaults to `slug`), and top-level defaults (`instructions`, `model`, `tools`, `builtins`, `mcpServers`, `handoffTools`, `spendLimitUsd`, and shared configuration fields). The slug `unassigned` and the `agent_` prefix are reserved.
+- **`list_agents`** (`GET /v3/agents`): List all agents for the team.
+- **`get_agent`** (`GET /v3/agents/{agent}`): Read an agent's defaults and config revision (`updatedAt`) by ID or slug in `agent`.
+- **`replace_agent`** (`PUT /v3/agents/{agent}`): Replace all defaults for an agent (`agent`, plus `name`, `instructions`, `model`, `tools`, `builtins`, `mcpServers`, `handoffTools`, `spendLimitUsd`, and shared fields).
+- **`update_agent`** (`PATCH /v3/agents/{agent}`): Edit `name` or selected defaults while keeping `id`, `slug`, and unchanged defaults. Updating `name` alone also preserves `updatedAt`.
+- **`delete_agent`** (`DELETE /v3/agents/{agent}`): Delete an agent while keeping its sessions and their original `agentId`. Recreating the same slug assigns a new `agent_...` ID.
 
-Call `get_run({ agent: "support", runId, include: "responses" })` or `task_status({ taskId, include: "responses" })` with a `run:` handle. API keys need `agent:read`.
+### Sessions
 
-Each entry in `responses` shows the provider, model, BYOK flag, token counts (including cache and reasoning), and USD cost. `totals.reconciles` checks the whole run against `usage`, including sandbox, agent time, and tool costs. Older runs without this data return `null` for both `responses` and `totals`.
+Manage durable sessions (`agt_...`), their settings, history, inputs, schedules, and memory consolidation:
 
-If the reply includes `nextResponseOffset`, repeat the call with that value as `responseOffset`. The event `cursor` is independent. Count `totals` only once across pages.
+- **`create_session`** (`POST /v3/sessions`): Create a session with optional `key`, `agent` (ID or slug; omit to create an **Untitled agent**), `idempotencyKey` (for safe retries, sent as `Idempotency-Key`), and top-level overrides (`instructions`, `model`, `tools`, `builtins`, `mcpServers`, `handoffTools`, `spendLimitUsd`, and shared fields). A retry with different settings returns `409 idempotency_conflict`; if creation is still in progress, wait for `Retry-After` on `409 session_creation_pending`.
+- **`list_sessions`** (`GET /v3/sessions`): Filter sessions by `agent` (ID, slug, or `unassigned`), `state` (`active`, `waiting`, `queued`, `idle`, `deleting`), `includeSystem`, `modelDiffers`, `prefix`, `order` (`recent` default or `id`), `channel`, `personId`, `person`, or `email`. Page with `limit` (default 50, max 200) and `cursor`. Returns `sessions`, `total`, `complete`, `counts` (`total`, `waitingForAnswer`, `lastRunFailed`), and `failures24h` (`runs`, `sessions`).
+- **`get_session`** (`GET /v3/sessions/{session}`): Read a session's settings, lifecycle `state`, runtime `status` (`running` or `idle`), `agent`, `agentId`, `agentName`, `agentRevision`, `handedOff`, `handoffTools`, `effectiveModel`, `keyScope`, `repoId`, `branch`, and `lastRun`.
+- **`update_session_model`** (`PATCH /v3/sessions/{session}/model`): Change a session's model while idle with compare-and-swap fields `model` and `expectedModel`.
+- **`update_session_spend_limit`** (`PATCH /v3/sessions/{session}/spend-limit`): Change a session's spend limit while idle with compare-and-swap fields `spendLimitUsd` and `expectedSpendLimitUsd`.
+- **`delete_session`** (`DELETE /v3/sessions/{session}`): Start deleting a session (`session`, optional `keepRepo`). Returns `sessionId`, `statusUrl`, and `status`.
+- **`get_session_deletion`** (`GET /v3/sessions/{session}/deletion`): Check deletion progress for a session (including by `agt_...` ID after deletion).
+- **`ensure_session_repo`** (`PUT /v3/sessions/{session}/repo`): Ensure a camelFS repository exists for the session.
+- **`abort_session`** (`POST /v3/sessions/{session}/abort`): Stop active work in a session (`session`, optional `keepQueued` and `supersedeInputs`).
+- **`list_events`** (`GET /v3/sessions/{session}/events`): Read JSON event pages for a session (`session`, optional `runId` and `after`; pass `after: "latest"` to fetch the current `nextAfter`).
+- **`get_history`** (`GET /v3/sessions/{session}/history`): Read session messages (`session`, optional `before`, `after`, `limit`).
+- **`import_history`** (`POST /v3/sessions/{session}/import-history`): Import messages into a session (`session`, optional `messages` and `append`).
+- **`compact_session`** (`POST /v3/sessions/{session}/compact`): Summarize earlier messages (`session`, optional `summary` and `keepLast`).
+- **`reset_context`** (`POST /v3/sessions/{session}/reset-context`): Reset the model context while keeping history (`session`, optional `summary` and `keepLast`).
+- **`fork_session`** (`POST /v3/sessions/{session}/fork`): Fork session history (`session`, optional `key`, `atSeq`, `atCommit`, `forkRepo`, `instructions`).
+- **`list_inputs`** (`GET /v3/sessions/{session}/inputs`): List pending human inputs and approvals for a session, including `prompt.summary` when `tools[].approvalSummary` is configured.
+- **`answer_input`** (`POST /v3/sessions/{session}/inputs/{inputId}`): Respond to a pending input (`session`, `inputId`, optional `answer`, `approved`, `message`, `wait`, `actor`).
+- **`create_schedule`** (`POST /v3/sessions/{session}/schedules`), **`list_schedules`** (`GET /v3/sessions/{session}/schedules`), and **`delete_schedule`** (`DELETE /v3/sessions/{session}/schedules/{scheduleId}`): Create (`prompt`, `cron`, `intervalSeconds`, `timeZone`, `enabled`), list, and remove session schedules.
+- **`dream`** (`POST /v3/sessions/{session}/dream`): Trigger memory consolidation for a session.
 
-For a `swarm:` handle, `task_status` reports `progress.costUsd`. Pass `cursor` to see costs for newly settled items in `newItems`. Progress notifications also show the running cost.
+### Models
 
-## Tenant run history and limits
+Inspect available models with a team key or an OAuth grant that has model or agent read access (session tokens cannot read the team catalog):
 
-With a tenant API key, pass `actor` (1-200 characters) to `send_message` or `start_agent` to attribute a run to an end user. Use a stable, opaque ID, and link aliases when one person uses multiple channels.
+- **`list_models`** (`GET /v3/models`): Lists usable models by default (`models`, `total`, `defaultModel`). Filter with `provider`, `q` (searches IDs and aliases), `reasoning`, `available`, `include: "unavailable"` (includes `unavailableReason`), `keyScope`, `detail` (`false` for compact rows), `limit` (default 30, max 100), and `cursor`.
+- **`get_model`** (`GET /v3/models/{id}`): Read one model by unescaped catalog `id` (for example `"azure/gpt-6-luna"`) and optional `keyScope`. Returns `404` for an unknown ID.
 
-The read-only history tools below use the authenticated tenant. API keys require `agent:read`. Check `countName` and `scope` to see what was counted, and check `cut` and `coverage` for omitted results, data start, freshness, sampling, and pending costs. Replies fit within 40,000 bytes. Use `consoleUrl` on a run or issue to inspect it in the console.
+### Runs, steps, and artifacts
 
-- **`query_runs({ agent, status, model, errorCode, errorLayer, errorCategory, tool, configHash, definitionSlug, since, until, limit, cursor })`:** Lists run metadata newest first, including `failedTools`, normalized `error`, `actor`, `userId`, `goals`, and the agent's `consoleUrl`. Filter by `actor`, `userId` (includes aliases), `userFirstSeenSince`, `userFirstSeenUntil`, `goal`, or `goalHit`. A goal slug alone selects hits; add `goalHit: false` for misses. All arguments are optional. Pass `nextCursor` as `cursor` until it is `null`. The recorded key still finds a deleted agent unless reused by a live agent (query `agentId` for archived runs). Prompts and tool payloads are excluded.
-- **`summarize_runs({ groupBy, days, limit })`:** Accepts the same filters as `query_runs` except `cursor`. Group by `model` (default), `agent`, `configHash`, `errorCode`, `actor`, `userId`, or UTC `day` to compare failures, costs, token use, and latency percentiles. Use `days` (1-365, default 30) or explicit `since` and `until` bounds. Narrow the window if `truncated` is `true`; `scannedRows` and `scannedWindow` report how much of `window` the 20,000-row scan cap covered (and the reply can omit groups to fit).
-- **`query_issues({ layer, category, tool, model, agentId, actor, userId, recovered, since, until, limit, offset })`:** Groups errors by normalized cause and tool. A run can contain multiple errors and still complete. Compare `failedRunCount` with `recoveredCount` and inspect `exampleRuns`.
-- **`query_sql({ sql, limit })`:** Runs a single `SELECT` over terminal `runs`, `calls`, `errors`, `admission_events`, `outcomes` (goal hits), and `events` (default 100 rows, maximum 1,000). Set `schemaVersion` to `"v3"` for `session_id`, `agent`, and `session_ms`. The default is `"v2"`. SQL returns the raw `actor` and the linked `user_id` at write time. Check `coverage` for each query. With a join, `SELECT *` returns keys like `runs.status` or `r.status` for `runs AS r`.
+Start runs, inspect model and tool steps, read diffs, replay, or cancel open runs:
 
-Both `query_runs` and `summarize_runs` accept ISO dates or epoch milliseconds for inclusive `since` and `until`, with a default `limit` of 50 and a maximum of 200. For example, call `summarize_runs({ groupBy: "configHash", agent: "support", days: 7 })` to compare revisions, then pass a hash and `status: "failed,cancelled"` to `query_runs`.
+- **`send_message`** (`POST /v3/sessions/{session}/messages`) and **`start_run`** (`POST /v3/sessions/{session}/runs`): Start a run in a session with required `session` and `prompt`, plus optional `wait`, `actor`, `idempotencyKey`, `supersedeInputs`, `spendLimitUsd`, and `outputSchema`.
+- **`run_stateless`** (`POST /v3/runs`): Run once without creating a session (`input`, optional `instructions`, `model`, `tools`, `outputSchema`).
+- **`list_session_runs`** (`GET /v3/sessions/{session}/runs`): Read open runs and up to 64 settled runs for one session.
+- **`get_run`** (`GET /v3/runs/{runId}`) and **`get_session_run`** (`GET /v3/sessions/{session}/runs/{runId}`): Read a run by ID across the team or within a session. Both accept `include` (`"responses"`, `"children"`, or `"replayPoints"`) and `responseOffset` for paging model responses. `get_session_run` also accepts `by` (for example `"idempotency-key"` to look up a run by retry key). `get_run` resolves the session and includes responses by default; if the session or run was deleted, tenant readers receive the indexed row with `indexedOnly: true` (`404 run_not_found` before indexing). Runs report `usage.activeMs`, `totals.activeTimeUsd` (with `include: "responses"`), and `handedOff` / `handoff` (`{ tool, callId, at }`) when a configured handoff tool ends the run.
+- **`list_calls`** (`GET /v3/runs/{runId}/calls`) and **`list_session_calls`** (`GET /v3/sessions/{session}/runs/{runId}/calls`): List model and tool steps for a run (`calls` array with `kind: "model"` or `"tool"`). The first page includes tool steps; pass `nextResponseOffset` as `responseOffset` to page additional model receipts.
+- **`get_run_artifacts`** (`GET /v3/runs/{runId}/artifacts`) and **`get_session_run_artifacts`** (`GET /v3/sessions/{session}/runs/{runId}/artifacts`): Read a diff or patch (`kind`, `branch`, `base`, `mountPath`, `offset`, `limit`).
+- **`cancel_run`** (`POST /v3/runs/{runId}/cancel`) and **`cancel_session_run`** (`POST /v3/sessions/{session}/runs/{runId}/cancel`): Cancel an open run.
+- **`replay_run`** (`POST /v3/sessions/{session}/runs/{runId}/replay`): Replay a recorded run (`session`, `runId`, optional `turn`, `atSeq`, `overrides`, `trials`).
 
-To rank failed tool calls, count them with `query_sql`. Each retry is a separate call:
+## Team run history, issues, and limits
+
+Pass `actor` (1-200 characters) to `send_message` or `start_run` to attribute a run to a person. Use a stable, opaque ID, and link aliases when one person uses multiple channels.
+
+Session tokens cannot query team data. Profile, billing, limits, usage, and people reads require a team key (`cr_live_...`). Check `scope`, `coverage`, and `nextCursor` on every read to see the active filters, retained window, truncation, and continuation.
+
+### Account, limits, billing, and usage
+
+- **`get_me`** (`GET /v3/me`): Read `tenantId` and `busySessions` (`active`, `limit`, `queued`).
+- **`get_limits`** (`GET /v3/limits`): Read `tier`, `rateLimitRpm`, and `concurrentSessions` (`busy`, `limit`, `queued`).
+- **`get_billing`** (`GET /v3/billing`): Read balance, `busySessions`, `concurrentSessions`, `recent` ledger entries, and `usage` rows (`detail: false` for a compact balance; page with `limit` and `cursor`). OAuth grants cannot call `get_billing`, read the ledger, invoices, or payment methods, or buy credits.
+- **`get_usage`** (`GET /v3/usage`): Read daily usage (`days`) or group costs, responses, tokens, timings, and models by session (`by: "session"`, optional `session` ID and `limit`).
+
+### Indexed runs and analytics SQL
+
+- **`list_runs`** (`GET /v3/runs`): List indexed run metadata newest first, including `id`, `runId`, `title` (up to 120 code points from the prompt, or `null`), `sessionId`, `sessionKey`, `agent`, `agentId`, `agentName`, `status`, `activeMs`, `handedOff`, `handoff`, `personId`, and `userId`. Filter by `session` (ID or key), `agent` (recorded slug, alias `agentSlug`, includes earlier agents with that slug), `agentId` (exact `agent_` ID), `status`, `model`, `tool`, `errorCode`, `errorLayer`, `errorCategory`, `configHash`, `actor`, `userId`, `personId`, `personFirstSeenSince`, `personFirstSeenUntil`, `goal`, `goalHit`, `handedOff`, `since`, `until`, `limit`, and `cursor`. All arguments are optional; pass `nextCursor` as `cursor` until it is `null`. Prompts and tool payloads are excluded.
+- **`summarize_runs`** (`GET /v3/runs/summary`): Accepts the same filters as `list_runs` except `cursor`. Group with `groupBy` (such as `model`, `session`, `personId`, `configHash`, `errorCode`, `actor`, `userId`, or UTC `day`) and set `days` or explicit `since` and `until` bounds.
+- **`query_sql`** (`POST /v3/analytics/sql`): Run a single read-only `SELECT` over terminal `runs`, `calls`, `errors`, `admission_events`, `outcomes` (goal hits), and `events` (`sql`, optional `limit`, and `schemaVersion`). On `/v3/mcp`, `schemaVersion` defaults to `"v3"` (set `"v2"` for the legacy column names). In the v3 schema, `runs` includes `session_id`, `run_id`, `agent`, `session_ms`, `title` (nullable text), and `handoff` (nullable boolean). Check `coverage` for each query.
+
+For example, call `summarize_runs({ groupBy: "configHash", session: "support", days: 7 })` to compare revisions, then pass a hash and `status: "failed,cancelled"` to `list_runs`.
+
+To rank failed tool steps, count them with `query_sql`. Each retry is a separate row in `calls`:
 
 ```js
 query_sql({
@@ -124,47 +168,76 @@ query_sql({
 })
 ```
 
-### Spend and conversion queries
+For spend by person, call `summarize_runs({ groupBy: "personId", days: 7 })` (or group by `model` or `session`). For spend by agent or tool, use `query_sql` to sum `runs.cost_usd` by `agent` or `calls.cost_usd` by `tool_name` with `call_kind = 'tool'`.
 
-OAuth sessions see the same spend as console members in their tenant. Read `costUsd` on each run in `query_runs`, or call `summarize_runs({ groupBy: "userId", days: 7 })` for spend by user (or group by `model`). For spend by definition or tool, use `query_sql` to sum `runs.cost_usd` by `definition_slug` or `calls.cost_usd` by `tool_name` with `call_kind = 'tool'`. Check `coverage.costs` for pending charges.
+For conversion rates, call `summarize_runs({ goal: "paid", groupBy: "session", days: 7 })`. Leave out `goalHit` to include eligible misses.
 
-OAuth sessions cannot call `get_billing`, read the ledger, invoices, or payment methods, or buy credits.
+### Issues
 
-For conversion rates, call `summarize_runs({ goal: "paid", groupBy: "agent", days: 7 })`. Leave out `goalHit` to include eligible misses. Each group's `conversion` reports run and user rates and hits by source. `scope` shows the applied filters and window, and summary `counts` includes matched runs, distinct users, and goal hits.
+- **`list_issues`** (`GET /v3/issues`): Group the last seven days of errors by key, layer, category, and tool. Filter by `state` (`open`, `resolved`, `ignored`, `regressed`), `agent` (ID or slug; a slug includes earlier agents with that slug), `session` (ID), `personId`, `actor`, `layer`, `category`, `model`, `tool`, `recovered` (`true`, `false`, `all`), `since`, `until`, `limit`, `offset`, and `cursor`.
+- **`get_issue`** (`GET /v3/issues/{id}`): Read all available occurrences in aggregate and the versioned state `history` (`state`, `actor`, `at`, `version`).
+- **`update_issue`** (`PATCH /v3/issues/{id}`): Set `state` to `"open"`, `"resolved"`, or `"ignored"`. Requires a team key or an OAuth grant with write access (session tokens cannot manage issues). Reads detect a regression when a new error occurs strictly after resolution; ignored issues stay ignored.
 
-### Inspect limits
+### Slot history and admission events
 
-With `agent:read`, call `summarize_admission_events({ days: 7, groupBy: "kind" })` to see your account's refusals, queue entries, expirations, and waits. Group by `agent` or `day` to narrow the search, then call `query_admission_events({ agent: "builder", kind: "browser_limit,agent_busy" })`.
+- **`get_slot_history`** (`GET /v3/slots/history`): Chart peak `running` slots, `queued` runs (`queuedByCause`: `concurrency` and `rate_limit`), and `atLimitMs` over up to 30 days (requires a full-access team key or an OAuth token with the `agents` grant). Defaults to the last 24 hours in hourly buckets (`bucketMs: 3600000`, up to 288 buckets). Pass `since` and `until` (epoch milliseconds, ISO 8601, or relative durations such as `30m`, `6h`, `7d`), `bucketMs`, `groupBy` (`"tenant"` default or `"agent"`), `agent` (ID, current slug, or `unassigned`; implies `groupBy: "agent"` and conflicts with `groupBy: "tenant"`), and `cursor`.
+- **`summarize_admission`** (`GET /v3/admission-events/summary`): Group refusals, queue entries, expirations, and waits by `kind`, `session`, or `day` (for example `summarize_admission({ days: 7, groupBy: "kind" })`). Also accepts `since`, `until`, `kind`, `session`, `origin`, `actor`, and `limit`.
+- **`list_admission_events`** (`GET /v3/admission-events`): List individual admission events (for example `list_admission_events({ session: "builder", kind: "browser_limit,session_busy" })`). Accepts `since`, `until`, `kind`, `session`, `origin`, `actor`, `errorCode`, `limit`, and `cursor`.
 
-Both tools accept an exact `actor` filter, and events with an actor include its current `userId`. Use the same filters and pass `nextCursor` as `cursor` for the next page. Replies fit within 40 KB, and the summary keeps full totals when it truncates groups. Check `coverage` for the retained date range and truncation. Both tools read the latest 50,000 events within 30 days. Recording is best effort.
+## People, goals, customer events, and experiments
 
-For exporting traces to an OpenTelemetry collector via MCP (`get_otel_export`, `set_otel_export`, `test_otel_export`, `delete_otel_export`), see [Export camelRun traces with OpenTelemetry](/camelrun/export).
+A **goal** is a named outcome (addressed by a `slug`, such as `"paid"`) matched by a `matcher`: `customer_event`, `run_status`, `tool_call`, or `rubric_outcome`. On `/v3/mcp`, these read tools inspect people, goals, customer events, and experiments:
 
-## End users, goals and customer events
+- **`list_people`** (`GET /v3/people`): List people by activity or goal (requires a team key). Filter with `seen` (`"first"` or `"last"`, default `"last"`) alongside `since` and `until`, or directly with `firstSeenSince`, `firstSeenUntil`, `lastSeenSince`, `lastSeenUntil`, `goal`, `goalHit`, `limit`, and `cursor`.
+- **`get_person`** (`GET /v3/people/{personId}`): Read a person's aliases and counts by `personId` or alias (requires a team key).
+- **`list_goals`** (`GET /v3/goals`): List goals, with optional `session` and `enabled` filters.
+- **`get_goal`** (`GET /v3/goals/{slug}`): Read one goal and its matcher by `slug`.
+- **`list_customer_events`** (`GET /v3/events`): List customer events, filtered by `name`, `actor`, `personId`, `session`, `runId`, `since`, `until`, `limit`, and `cursor`.
+- **`list_experiments`** (`GET /v3/experiments`): List experiments with `sessionId` and `sessionKey`.
+- **`get_experiment`** (`GET /v3/experiments/{id}`): Read an experiment's state and candidate details.
+- **`get_experiment_results`** (`GET /v3/experiments/{id}/results`): Compare `control` and `candidate` results for an experiment.
 
-A **goal** is a named outcome (addressed by a `slug`, such as `"paid"`) matched by a `matcher`: `customer_event`, `run_status`, `tool_call`, or `rubric_outcome`. Define goals, link end-user aliases across channels, and record customer events so `query_runs` and `summarize_runs` can track goal hits and conversion rates.
+Writing or purging people, editing goals, recording customer events, and mutating experiments or running evals stay on the [v2 catalog](#tools-still-on-the-v2-catalog).
 
-Reads require `agent:read`. OAuth clients can read goals and list events. User tools (`users_read` and `users_write`) and all write tools below require a tenant API key; writes need `agent:write` or `agent:admin`.
+## Webhooks
 
-- **`users_read({ action: "list", goal: "paid", goalHit: true })`:** Lists converted users. Filter by first or last observation with `firstSeenSince`, `firstSeenUntil`, `lastSeenSince`, and `lastSeenUntil`. Use `action: "get"` with `userId` for aliases and counts.
-- **`users_write({ action: "link", userId: "u42", aliases: ["web-42", "chat-7"] })`:** Groups actors under one `userId`. Use `action: "unlink"` with one `alias`, or `action: "purge"` with `userId` and `confirm: true` to delete the user's tenant observability data. Agent histories, billing records, and exported analytics remain.
-- **`goals_read({ action: "list" })`:** Lists goals; accepts optional `agent` and `enabled` filters. Use `action: "get"` with a `slug` to read one goal.
-- **`goals_write({ action: "set", slug: "paid", matcher: { kind: "customer_event", event: "paid" } })`:** Creates or replaces a goal. Supported matcher kinds are `customer_event`, `run_status`, `tool_call`, and `rubric_outcome`. Use `action: "delete"` with the `slug` to remove the definition.
-- **`events_record({ name: "paid", actor: "web-42", dedupeId: "order-9" })`:** Records a customer event and returns matching goal hits. Reuse `dedupeId` on retries. Optional fields are `agent`, `runId`, `timestamp` (epoch milliseconds), and `properties`. Keep sensitive data out of `properties`.
-- **`events_list({ userId: "u42" })`:** Lists recent events. Other filters are `name`, `actor`, `agent`, `runId`, `since`, and `until`. Both user and event lists accept `limit` and `cursor`.
+Manage [webhooks](/camelrun/webhooks) on `/v3/mcp` (session tokens cannot manage webhooks):
 
-## Evals, improvements, and live A/B experiments
+- **`list_webhooks`** (`GET /v3/webhooks`): List webhook subscriptions, delivery health, and each subscription's immutable `schemaVersion` (including existing `v2` subscriptions).
+- **`create_webhook`** (`POST /v3/webhooks`): Subscribe an HTTPS `url` to optional `events` with `schemaVersion` (`"v3"` default, or `"v2"`). Requires `confirm: true` over MCP. Signing secrets are never accepted or returned over MCP; use REST `POST /v3/webhooks` to obtain a generated secret at creation. During rollout, creation can return `503 updating` with `Retry-After`.
+- **`update_webhook`** (`PATCH /v3/webhooks/{id}`): Change `url`, `events`, or `enabled`. Changing `url` or `events` requires `confirm: true` over MCP (toggling `enabled` alone does not).
+- **`test_webhook`** (`POST /v3/webhooks/{id}/test`): Send a test delivery.
+- **`delete_webhook`** (`DELETE /v3/webhooks/{id}`): Delete a subscription (`confirm: true` required over MCP).
 
-The hosted tenant MCP server (`https://run.camelai.com/mcp` and `/v2/mcp`) exposes camelRun v2 evals, offline A/B tests, suggested improvements, and live A/B experiments with the same scope checks (`agent:read`, `agent:run`, and `agent:admin` when copying an agent) and code-grader `env` redaction (`"***"`) as `/v2/evals`:
+Webhook URLs must use HTTPS and cannot target private, loopback, or metadata IPs or local hostnames. For credential-referenced webhook secrets (`secretCredential`), ops alert tests, or reading/rotating `webhooks/notify-secret`, see the [v2 catalog](#tools-still-on-the-v2-catalog).
 
-- **`eval_suggestions` (drafting cases):** Drafts eval cases from live traffic. Call with `{"action":"generate","agent":"support"}` or substitute `definitionSlug` for `agent`. Scans include declared goal hits and misses. Optionally add a free-text `goal` as a proposed rubric. Use `list`, then `get` with `id` to review evidence and untrusted case text. For `edit`, `dismiss`, or `accept`, include `id` and `revision`. Edit with a complete `case` to change `source.turn` or `graders`. Check `summary` for the replay source and graders. `accept` appends to `defaultSlug` unless you specify `slug`; optional `expectedVersion` pins the version (`0` requires a new set). `save` is an alias for `accept`. Reads need `agent:read`, and writes also need `agent:run`. No action runs a model or changes an agent. Test the returned set version separately with `eval_run_start`.
-- **`eval_suggestions` (`action: "work_breakdown"`):** Plans parallel edits for a proposed change. Pass `target` (agent or `definitionSlug`), variant `patch`, `evalSet`, `version`, optional change `id`, and optional `caseIds`. Follow `nextCursor` with `cursor`. Requires `agent:read`. No work is dispatched.
+## Tools still on the v2 catalog
+
+The tools below do not have v3 equivalents yet and stay on the v2 hosted MCP catalog at `https://run.camelai.com/mcp` and `https://run.camelai.com/v2/mcp`. In v2 tool names, parameters, and paths, a **session** is called an `agent` and an **agent** template is called a `definition`.
+
+### People, goals, and customer events writes
+
+Reads require `agent:read`. OAuth clients can read goals and list events. People tools (`users_read` and `users_write`) and all write tools below require a tenant API key; writes need `agent:write` or `agent:admin`. (Read-only equivalents `list_people`, `get_person`, `list_goals`, `get_goal`, and `list_customer_events` are available on `/v3/mcp`.)
+
+- **`users_read({ action: "list", goal: "paid", goalHit: true })`:** Lists converted people. Filter by first or last observation with `firstSeenSince`, `firstSeenUntil`, `lastSeenSince`, and `lastSeenUntil`. Use `action: "get"` with `userId` for aliases and counts.
+- **`users_write({ action: "link", userId: "u42", aliases: ["web-42", "chat-7"] })`:** Groups actors under one `userId`. Use `action: "unlink"` with one `alias`, or `action: "purge"` with `userId` and `confirm: true` to delete the person's tenant observability data. Session histories, billing records, and exported analytics remain.
+- **`goals_read({ action: "list" })`:** Lists goals; accepts optional `agent` (session) and `enabled` filters. Use `action: "get"` with a `slug` to read one goal.
+- **`goals_write({ action: "set", slug: "paid", matcher: { kind: "customer_event", event: "paid" } })`:** Creates or replaces a goal. Supported matcher kinds are `customer_event`, `run_status`, `tool_call`, and `rubric_outcome`. Use `action: "delete"` with the `slug` to remove the goal.
+- **`events_record({ name: "paid", actor: "web-42", dedupeId: "order-9" })`:** Records a customer event and returns matching goal hits. Reuse `dedupeId` on retries. Optional fields are `agent` (session), `runId`, `timestamp` (epoch milliseconds), and `properties`. Keep sensitive data out of `properties`.
+- **`events_list({ userId: "u42" })`:** Lists recent events. Other filters are `name`, `actor`, `agent` (session), `runId`, `since`, and `until`. Both people and event lists accept `limit` and `cursor`.
+
+### Evals, improvements, and live A/B experiments
+
+The v2 catalog (`/mcp` and `/v2/mcp`) exposes evals, offline A/B tests, suggested improvements, and live A/B experiment mutations with the same scope checks (`agent:read`, `agent:run`, and `agent:admin` when copying a session) and code-grader `env` redaction (`"***"`) as `/v2/evals` (in v2 parameters, `agent` is a session and `definitionSlug` is an agent slug):
+
+- **`eval_suggestions` (drafting cases):** Drafts eval cases from live traffic. Call with `{"action":"generate","agent":"support"}` or substitute `definitionSlug` for `agent`. Scans include declared goal hits and misses. Optionally add a free-text `goal` as a proposed rubric. Use `list`, then `get` with `id` to review evidence and untrusted case text. For `edit`, `dismiss`, or `accept`, include `id` and `revision`. Edit with a complete `case` to change `source.turn` or `graders`. Check `summary` for the replay source and graders. `accept` appends to `defaultSlug` unless you specify `slug`; optional `expectedVersion` pins the version (`0` requires a new set). `save` is an alias for `accept`. Reads need `agent:read`, and writes also need `agent:run`. No action runs a model or changes a session. Test the returned set version separately with `eval_run_start`.
+- **`eval_suggestions` (`action: "work_breakdown"`):** Plans parallel edits for a proposed change. Pass `target` (session or `definitionSlug`), variant `patch`, `evalSet`, `version`, optional change `id`, and optional `caseIds`. Follow `nextCursor` with `cursor`. Requires `agent:read`. No work is dispatched.
 - **`improvements`:** Suggests config changes with `{"action":"generate","agent":"support"}` or `definitionSlug`. Use `list` and `get` to review evidence. With `id` and `revision`, choose `save` with a replacement `patch`, `dismiss`, or `test` with `evalSet` and `budget.maxSpendUsd`. Tests can invoke live tools. Poll `get` for the ranking and live A/B draft. Before Apply or Undo, confirm the patch and audience, then use `apply` or `undo` with the current `revision`, matching `evalRunId`, and the latest `confirmation` as `confirm`.
-- **`experiments`:** Controls live A/B experiments. Save a draft with `save` and test with `test`. For Go live (`go_live`), Apply (`apply`), and Undo (`undo`), call `get`, confirm the patch and audience with the user, and pass `confirmation` as `confirm`. Use `stop` to end live assignment.
+- **`experiments`:** Controls live A/B experiments (read-only `list_experiments`, `get_experiment`, and `get_experiment_results` are also on `/v3/mcp`). Save a draft with `save` and test with `test`. For Go live (`go_live`), Apply (`apply`), and Undo (`undo`), call `get`, confirm the patch and audience with the user, and pass `confirmation` as `confirm`. Use `stop` to end live assignment.
 - **`eval_set_upsert`** (`PUT /v2/evals/sets/:slug`, `agent:run`): Save a versioned eval set. Optional `expectedVersion` rejects stale edits.
 - **`eval_set_delete`** (`agent:run`): Delete a set by `slug` and preserve past runs.
 - **`eval_set_get`** (`GET /v2/evals/sets/:slug` or `GET /v2/evals/sets`, `agent:read`): Read a set (`version?`, `limit?`, `cursor?`) or omit `slug` to list sets.
-- **`eval_run_start`** (`POST /v2/evals/runs`, `agent:run`, plus `agent:admin` for `agent` variants): Test 1-5 variants with a required `budget: { maxSpendUsd }`.
+- **`eval_run_start`** (`POST /v2/evals/runs`, `agent:run`, plus `agent:admin` for `agent` session variants): Test 1-5 variants with a required `budget: { maxSpendUsd }`.
 - **`eval_run_get`** (`GET /v2/evals/runs/:id`, `agent:read`): Poll run status (`results: false` while running), read `summary` and `comparison`, and page `results` with `resultsLimit` / `resultsCursor`.
 - **`eval_runs_list`** (`GET /v2/evals/runs`, `agent:read`): List runs newest first (`evalSet?`, `limit?`, `cursor?`).
 - **`eval_run_cancel`** (`POST /v2/evals/runs/:id/cancel`, `agent:run`): Cancel an active run while keeping finished trials.
@@ -172,24 +245,24 @@ The hosted tenant MCP server (`https://run.camelai.com/mcp` and `/v2/mcp`) expos
 
 All eval replies stay under 40 KB with cursors, `summary`, and `comparison` first, clipped excerpts and explanations, and `truncated` pointing to the REST endpoints for full records.
 
-## Memory stores, history stores, and dreams
+### Memory stores, history stores, and dreams
 
-Six resource-grouped tools on `/mcp` and `/v2/mcp` mirror the 29 native `/v2/memory-stores`, `/v2/history-stores`, and `/v2/dreams` endpoints (including OAuth callers with `agents`/`mcp` grants):
+Six resource-grouped tools on `/mcp` and `/v2/mcp` mirror the 29 native `/v2/memory-stores`, `/v2/history-stores`, and `/v2/dreams` endpoints (including OAuth callers with `agents`/`mcp` grants). In these v2 tool actions and parameters, `agent` refers to a session. Triggering memory consolidation for one session is also available as `dream` on `/v3/mcp`.
 
 | Tool | Actions | Required API Key Scope | Safety & Limits |
 | --- | --- | --- | --- |
-| `memory_stores_read` | `list_stores`, `get_store`, `list_memories`, `get_memory`, `list_versions`, `get_version` | `agent:read` or `repo:read` | `readOnlyHint: true`; `storeId` accepts `agent:<keyOrId>` |
+| `memory_stores_read` | `list_stores`, `get_store`, `list_memories`, `get_memory`, `list_versions`, `get_version` | `agent:read` or `repo:read` | `readOnlyHint: true`; `storeId` accepts `agent:<keyOrId>` (a session key or ID) |
 | `memory_stores_write` | `create_store`, `update_store`, `archive_store`, `delete_store`, `create_memory`, `update_memory`, `delete_memory` | `agent:write` or `repo:write` | `destructiveHint: true`; `delete_store` and `delete_memory` require `confirm: true` |
-| `history_stores_read` | `list`, `get`, `list_agents`, `search`, `read` | `agent:read` | `readOnlyHint: true`; `read` accepts `agentId` or `agentKey` |
+| `history_stores_read` | `list`, `get`, `list_agents`, `search`, `read` | `agent:read` | `readOnlyHint: true`; `read` accepts `agentId` or `agentKey` (a session ID or key) |
 | `history_stores_write` | `create`, `update`, `delete`, `attach_agent`, `detach_agent` | `agent:write` | `destructiveHint: true`; `delete` requires `confirm: true` |
 | `dreams_read` | `list`, `get` | `agent:read` or `repo:read` | `readOnlyHint: true`; filter by `statuses`, `includeArchived`, or timestamps |
 | `dreams_write` | `create`, `cancel`, `archive`, `trigger_agent` | `agent:run` or `agent:write` (`trigger_agent` requires `agent:run`) | `destructiveHint: true` |
 
 All six tools return valid compact JSON capped at 40 KB (`nextCursor`, `total`, `truncated`, and `prefixes` appear before arrays and items). List calls default to metadata-only (`includeContent: false`), and oversized single-note or transcript reads clip cleanly at UTF-16 boundaries with a `truncated` explanation.
 
-## Repositories, swarms, and agent maintenance
+### Repositories, swarms, and v2 session configuration
 
-Alongside the core agent, file, and task tools, `/mcp` and `/v2/mcp` expose resource-grouped tools for [camelFS repositories](/camelrun/files), swarms, and maintenance:
+The v2 catalog (`/mcp` and `/v2/mcp`) exposes resource-grouped tools for [camelFS repositories](/camelrun/files) and swarms, plus v2 session patching tools:
 
 - **`repos_read`** (`repo:read`, `readOnlyHint: true`): inspect camelFS repositories with `action`:
   - `get`: repository metadata and refs.
@@ -201,29 +274,29 @@ Alongside the core agent, file, and task tools, `/mcp` and `/v2/mcp` expose reso
   - `create`, `delete` (`confirm: true`), `fork` (`name?`, `sourceRef?`, `atCommit?`, `shallow?`), `refs` (create or update a ref; `delete: true` requires `confirm: true`), `lease` (acquire or release a ref lock), `restore` (`targetCommit`, `confirm: true`), `write_batch` (`puts`/`deletes`/`moves`/uploaded `blob` hashes), and `upload_blob` (`<= 1 MiB` inline; larger blobs stream via `PUT /v2/repos/:repoId/blobs/:hash`).
 - **`swarms_read`** (`agent:read`, `readOnlyHint: true`): `list` swarms with optional `status`, `limit`, and `cursor`.
 - **`swarms_write`** (`agent:run`, `destructiveHint: true`): `delete` a swarm permanently (`confirm: true`).
-- **`agent_maintenance_read`** (`agent:read`, `readOnlyHint: true`): `list_runs` (paginated run window) and `get_deletion` (deletion status, including post-deletion `agt_*` ID lookups).
-- **`agent_maintenance_write`** (`agent:run` / `agent:admin`, `destructiveHint: true`): `ensure_repo` (`agent:admin`), `compact` (`agent:run`), `reset_context` (`agent:run`, `confirm: true`), and `import_history` (`agent:admin`, `confirm: true`).
+- **`fan_out`, `task_status`, and `task_item`:** Launch and inspect swarms (`fan_out` accepts `repo` and `timeoutSeconds`; `task_item` accepts `includeDiff` and `diffMaxBytes`, bounded to 40 KB valid JSON, requiring `repo:read` for repository swarms and item diffs). For a `swarm:` handle, `task_status` reports `progress.costUsd`, accepts `cursor` to show newly settled items in `newItems`, and emits running cost in progress notifications. For a `run:` handle, `task_status({ taskId, include: "responses" })` returns per-response token and USD breakdowns (`totals.reconciles` checks the whole run against `usage`).
+- **v2 session patching (`configure_agent`, `upsert_agent`, `start_agent`, `upsert_definition`):** If you need to patch session fields beyond `model` and `spendLimitUsd` on an existing session (such as `githubRepos`, `sandbox`, `network`, `browser`, `webProviders`, stores, or `verify`), or use `ifNoneMatch: "*"` and `secretsFrom`, those tools remain on `/mcp` and `/v2/mcp`.
 
-Existing Hosted MCP tools also accept optional parity parameters: `delete_agent` (`keepRepo`), `get_history` (`before`), `abort_agent` (`supersedeInputs`), `fan_out` (`repo`, `timeoutSeconds`), and `task_item` (`includeDiff`, `diffMaxBytes`, bounded to 40 KB valid JSON; `repo:read` required for repository swarms and item diffs). Local folders can be pushed and pulled with `camelrun repo push|diff|apply|pull`.
+Local folders can be pushed and pulled with `camelrun repo push|diff|apply|pull` using the published v2 CLI (`@camelai/camelrun`).
 
-## Credentials and vaults
+### Credentials and vaults
 
-Connect to `/mcp` or `/v2/mcp` with `agents` or `mcp` and request `credential:read` for metadata or `credential:write` for metadata and changes. A team admin must check the credential box on the consent page. Existing grants keep their permissions on refresh; reconnect and approve the additional scope to see the tools in `tools/list`. Agent tokens and per-agent connections cannot manage credentials.
+Standalone credential and vault tools stay on `/mcp` and `/v2/mcp`. Connect with `agents` or `mcp` and request `credential:read` for metadata or `credential:write` for metadata and changes. A team admin must check the credential box on the consent page. Existing grants keep their permissions on refresh; reconnect and approve the additional scope to see the tools in `tools/list`. Session tokens and per-session connections cannot manage credentials.
 
 For multiple teams, select only teams you administer when enabling credential access. Pass the `teamId` from `list_connected_teams` to each credential tool. Losing admin rights in one of those teams invalidates the shared credential grant.
 
 | Tool | Native credential actions | Vault actions |
 | --- | --- | --- |
 | `credentials_read` | `list_credentials`, `get_credential`, `list_credential_audit` | List or get vaults and their credentials |
-| `credentials_write` | `put_credential`, `delete_credential` | Create, update or delete vaults and their credentials. Anthropic also supports archive and MCP OAuth credential validation. |
+| `credentials_write` | `put_credential`, `delete_credential` | Create, update, or delete vaults and their credentials. Anthropic also supports archive and MCP OAuth credential validation. |
 
 Every `credentials_write` call requires `confirm: true`. To create a native credential, pass `action: "put_credential"`, `key`, `envName`, `allowedHosts`, and `value`. Set `createOnly: true` to avoid overwriting an existing key. Rotate with the same action, `key`, and a new `value`. OAuth changes to `allowedHosts` or `inject` require a replacement value. Replies contain metadata only.
 
 <Warning>
-Never paste a secret into chat. If your MCP client records tool inputs, store the value in the console under **Integrations → Credentials** and pass only the key.
+Never paste a secret into chat. If your MCP client records tool inputs, store the value in the console under **Integrations -> Credentials** and pass only the key.
 </Warning>
 
-For example, attach an existing key to a new definition, create an agent from it, then remove its inherited variable (the credential stays available to other agents):
+For example, on the v2 catalog, attach an existing key to a new agent (called a definition in v2), create a session from it (called an agent in v2), then remove its inherited variable (the credential stays available to other sessions):
 
 ```js
 credentials_read({ action: "get_credential", key: "stripe" })
@@ -234,9 +307,9 @@ configure_agent({ agent: "billing-bot", credentials: [{ env: "STRIPE_API_KEY", c
 
 For vaults, use the vendor action name, such as `list_cma_vaults`, `get_openai_vault`, or `create_cma_vault_credential`. Pass `vaultId` for an existing vault, `credentialId` for an existing credential, and the vendor's `auth` object to supply or rotate its value. `validate_cma_vault_credential` returns the status and validation time. Host restrictions, rotation, and deletion apply to proxied credentials.
 
-## Channels and webhooks
+### Channels and v2 webhook options
 
-The hosted tenant MCP server (`/mcp` and `/v2/mcp`) exposes [channels](/camelrun/channels) and [webhooks](/camelrun/webhooks) through four resource-grouped tools:
+[Channels](/camelrun/channels) stay on the v2 catalog (`/mcp` and `/v2/mcp`). v2 also keeps `webhooks_read` and `webhooks_write` alongside the v3 webhook tools on `/v3/mcp`:
 
 | Tool | Actions | Required scope / OAuth |
 | --- | --- | --- |
@@ -245,36 +318,36 @@ The hosted tenant MCP server (`/mcp` and `/v2/mcp`) exposes [channels](/camelrun
 | `webhooks_read` | `list` | `*` / `admin` API key, or OAuth (`agents` / `mcp`) |
 | `webhooks_write` | `create`, `update`, `delete`, `test`, `test_ops_alert` (ops alert tenant only) | `*` / `admin` API key, or OAuth (`agents` / `mcp`) |
 
-Security and bounding rules:
+Security and bounding rules on the v2 catalog:
 
-- **Webhook schemas:** Use `webhooks_write` with `action: "create"` and `schemaVersion: "v3"` for session events and fields such as `sessionId`. The default is `"v2"`. Create and `webhooks_read` omit the field for v2. Each schema has its own subscription even with identical URLs and events.
+- **Webhook schemas:** On v2 `webhooks_write`, `schemaVersion` defaults to `"v2"` (pass `schemaVersion: "v3"` for session events and fields such as `sessionId`). Each schema has its own subscription even with identical URLs and events.
 - **Credential references:** `channels_write` refuses raw `credentials` and `secret`, and `webhooks_write` refuses raw `secret`. Store bot or signing secrets in [Credentials and vaults](#credentials-and-vaults) or via `PUT /v2/credentials/<key>` (with `allowedHosts` matching `api.telegram.org`, `slack.com`, or your webhook domain) and pass `credentialRefs` (for Telegram/Slack) or `secretCredential` (for HTTP/legacy channels or webhooks). Webhook signing secrets are never returned by `webhooks_write` (`create`) or `webhooks_read`.
-- **OAuth credential boundaries:** Non-admin team members' OAuth grants cannot resolve `credentialRefs` or `secretCredential`. Channel writes over OAuth cannot attach definitions or `agentConfig` that bind native credentials.
+- **OAuth credential boundaries:** Non-admin team members' OAuth grants cannot resolve `credentialRefs` or `secretCredential`. Channel writes over OAuth cannot attach agents (v2 definitions) or `agentConfig` that bind native credentials.
 - **Explicit confirmation:** `confirm: true` is required for `channels_write` `delete`, `access.mode: "anyone"` (open channel access), and `outboundUrl`, as well as `webhooks_write` `create`, `delete`, and `update` when changing `url` or `events` (toggling `enabled` alone does not require `confirm`).
 - **SSRF protection:** Webhook URLs and channel `outboundUrl` values must use HTTPS and cannot target private, loopback, or metadata IPs or local hostnames.
 - **Cursor-bounded replies:** Responses are capped at 40 KB of valid JSON with `limit`, `cursor`, `nextCursor`, `total`, and `truncated` serialized before data arrays.
 - **Notify secret (admin API key only):** `GET /v2/webhooks/notify-secret` and `POST /v2/webhooks/notify-secret/rotate` require an admin API key plus `confirm: true` via `admin_credentials_read` / `admin_credentials_write` (see [Admin tools](#admin-tools); rejected over OAuth).
 
-## Voice calls, media, presets, and utilities
+### Voice calls, media, presets, and utilities
 
-The hosted tenant MCP server (`/mcp` and `/v2/mcp`) exposes resource-grouped tools for [voice calls](/camelrun/voice-calls), [media, audio, images, and SVG rendering](/camelrun/images), built-in presets, and [stateless utilities](/camelrun/stateless-runs). All replies are bounded to 40 KB of valid UTF-8 JSON with pagination and metadata fields first, and media generation, upload, and rendering tools return `mediaId` and signed `/v2/images/:id` or `/v2/media/:id` URLs rather than inline base64 blobs.
+The v2 catalog (`/mcp` and `/v2/mcp`) exposes resource-grouped tools for [voice calls](/camelrun/voice-calls), [media, audio, images, and SVG rendering](/camelrun/images), built-in presets, and [stateless utilities](/camelrun/stateless-runs). (Single stateless runs are also available as `run_stateless` on `/v3/mcp`.) All replies are bounded to 40 KB of valid UTF-8 JSON with pagination and metadata fields first, and media generation, upload, and rendering tools return `mediaId` and signed `/v2/images/:id` or `/v2/media/:id` URLs rather than inline base64 blobs.
 
 - **`voice_calls_read`** (`voice:read` or `agent:read`, `readOnlyHint: true`): `list` (cursor-paginated, optional `state: "live" | "ended"`) and `get`.
-- **`voice_calls_write`** (`voice:write` or `agent:run`; `create` also requires `agent:run`; `destructiveHint: true`): `create` (accepts agent key or `agt_...` ID), `update`, `end` (requires `confirm: true`), and `transcript`.
+- **`voice_calls_write`** (`voice:write` or `agent:run`; `create` also requires `agent:run`; `destructiveHint: true`): `create` (accepts a session key or `agt_...` ID), `update`, `end` (requires `confirm: true`), and `transcript`.
 - **`media_read`** (`media:read`, `repo:read`, `agent:read`, or `mcp` for `get_media`; full tenant `*` key or OAuth for `search_voices` and `moderate_image`; `readOnlyHint: true`): `get_media` (`img_*` and `tts_*` metadata and URL), `search_voices` (`elevenlabs`, `openai`, `grok`, `gemini` with cursor paging), and `moderate_image` (by `mediaId` or base64 PNG/JPEG).
 - **`media_write`** (`*` or OAuth; `destructiveHint: true`): `transcribe` (base64 audio or `tts_*` `mediaId`), `speech` (returns `mediaId` and signed `/v2/media/tts_*` URL), `generate_image` (supports `{ mediaId }` reference edits), `upload_media`, `render_svg` (stores the PNG and returns a signed URL), and `delete_media` (requires `confirm: true`).
 - **`utilities_read`** (`agent:read` for `list_presets` and `get_preset`; `agent:read` or `agent:write` for `translate_dockerfile`; `readOnlyHint: true`): `list_presets`, `get_preset`, and `translate_dockerfile`.
-- **`utilities_run`** (`agent:run`): `run_stateless` (inline custom webhook tools disallow plaintext `headers` over MCP) and `classify_decision` (legacy, structured, and batch modes). The default decision model is `cloudflare/clef-2`. Alternatives include `cloudflare/clef`, `cloudflare/clef-omni`, `cloudflare/clef-flash`, `cloudflare/typesafe/jev-1.14.0`, `openrouter/typesafe/jev-1.14`, and `openrouter/typesafe/jev-1.13`. See `read_docs({ topic: "decisions" })` for the `camelrun.decide` equivalent in agent codemode and workflows.
+- **`utilities_run`** (`agent:run`): `run_stateless` (inline custom webhook tools disallow plaintext `headers` over MCP) and `classify_decision` (legacy, structured, and batch modes). The default decision model is `cloudflare/clef-2`. Alternatives include `cloudflare/clef`, `cloudflare/clef-omni`, `cloudflare/clef-flash`, `cloudflare/typesafe/jev-1.14.0`, `openrouter/typesafe/jev-1.14`, and `openrouter/typesafe/jev-1.13`. See `read_docs({ topic: "decisions" })` for the `camelrun.decide` equivalent in session codemode and workflows.
 
 All money-costing operations (`voice_calls_write.create`, `media_write.speech`, `media_write.transcribe`, `media_write.generate_image`, `utilities_run.run_stateless`, `utilities_run.classify_decision`) share the exact REST balance, monthly cap, and settlement guards (`402 insufficient_credits` / `monthly_cap_exceeded`).
 
-## Account, usage, providers, team, and tokens
+### Account settings, providers, team, and tokens
 
-Two resource-grouped tools on `/mcp` and `/v2/mcp` are available only with tenant API keys. They are omitted from OAuth `tools/list` and return `403` over OAuth to match REST, and they never return raw secrets or invite links.
+Two resource-grouped tools on `/mcp` and `/v2/mcp` are available only with tenant API keys. They are omitted from OAuth `tools/list` and return `403` over OAuth to match REST, and they never return raw secrets or invite links. (For team profile, limits, billing, and usage on v3, use `get_me`, `get_limits`, `get_billing`, and `get_usage` on `/v3/mcp`.)
 
 - **`account_read`** (`readOnlyHint: true`, bounded to 40 KB valid JSON with pagination and metadata fields first and cursor paging via `limit`/`cursor`):
-  - `get_settings` (scope `tenant:read`): account default model, availability, agent model breakdown, `webProviders`, and onboarding `setup` state (`GET /v2/settings`).
-  - `get_usage` (scope `billing:read`, optional `days` 1-365, `by: "agent"`, `agent`, `limit`, `cursor`): daily usage rows or per-agent spend breakdown (`GET /v2/usage`).
+  - `get_settings` (scope `tenant:read`): account default model, availability, session model breakdown, `webProviders`, and onboarding `setup` state (`GET /v2/settings`).
+  - `get_usage` (scope `billing:read`, optional `days` 1-365, `by: "agent"`, `agent`, `limit`, `cursor`): daily usage rows or per-session spend breakdown (`GET /v2/usage`, where `agent` means session).
   - `get_auto_top_up` (scope `billing:read`): auto top-up configuration and masked card summary (`GET /v2/billing/auto-top-up`).
   - `list_providers` (scope `*`, optional `keyScope`, paged): configured provider metadata (`provider`, `baseUrl`, `apiStyle`, `modelAliases`, declared `models`, `updatedAt`); never returns keys or header values (`GET /v2/providers`, `GET /v2/key-scopes/:scope/providers`).
   - `list_credentials`, `get_credential` (`key`), `credential_audit` (`key`, `limit`, `cursor`) (scope `credential:read` or `credential:write`, withheld from team `member` grants): stored credential metadata and admin audit events; never returns plaintext secret values, sealed ciphertext, or placeholders (`GET /v2/credentials*`).
@@ -283,14 +356,14 @@ Two resource-grouped tools on `/mcp` and `/v2/mcp` are available only with tenan
   - `list_tokens` (scope `tokens:read`, `tokens:write`, or `admin`, paged): API key metadata (`id`, `name`, `prefix`, `scopes`, `createdBy`, `current`); never returns token secrets and hides internal console sign-in keys (`GET /v2/tokens`).
   - `v1_migration` (scope `*`): pending v1 migration notice if not dismissed (`GET /v2/me/v1-migration`).
 - **`account_settings_write`** (`readOnlyHint: false`, `destructiveHint: false`, scope `*`):
-  - `update_settings`: requires `confirm: true`; updates `defaultModel`, `setup`, or `webProviders` (`PATCH /v2/settings`). For example, send `{"action":"update_settings","confirm":true,"webProviders":{"order":["firecrawl","context"]}}`. Use `{"enabled":false}` for `webProviders` to disable all web tools, or `null` to reset.
+  - `update_settings`: requires `confirm: true`; updates `defaultModel`, `setup`, or `webProviders` (`PATCH /v2/settings`). For example, send `{"action":"update_settings","confirm":true,"webProviders":{"order":["firecrawl","context"]}}`. Use `{"enabled":false}` for `webProviders` to disable all web tools, or `null` to reset. See [Tools](/camelrun/tools).
   - `dismiss_v1_migration`: dismisses the v1 migration notice (`POST /v2/me/v1-migration/dismiss`).
 
 Admin-key-only mutations and secret reads include minting or revoking API keys or repo tokens, writing or deleting provider keys, reading or rotating `webhooks/notify-secret`, billing checkout, monthly cap, and auto-top-up card or charge mutations, and mutating team invites or member roles. These require an admin API key and `confirm: true` via the `admin_*` tools below.
 
-## Admin tools
+### Admin tools
 
-The hosted tenant MCP server (`https://run.camelai.com/v2/mcp` and `/mcp`) exposes resource-grouped admin tools for tenant API keys with `admin` (`*` or explicit `admin` scope plus the strictest REST scope required for the action):
+The v2 hosted tenant MCP catalog (`https://run.camelai.com/v2/mcp` and `/mcp`) exposes resource-grouped admin tools for tenant API keys with `admin` (`*` or explicit `admin` scope plus the strictest REST scope required for the action):
 
 | Tool | Read / Write | Required scopes | Actions |
 | --- | --- | --- | --- |
@@ -305,10 +378,10 @@ The hosted tenant MCP server (`https://run.camelai.com/v2/mcp` and `/mcp`) expos
 | `admin_billing_write` | Write | `admin` + `billing:write` | `update_billing` ($1-$10,000 cap bounds), `create_checkout` (returns Stripe Checkout URL only), `update_auto_top_up`, `start_auto_top_up_card`, `complete_auto_top_up_card`, `remove_auto_top_up_card` |
 | `admin_import` | Write / External | `*` (`admin` + `agentcore:write` for AgentCore) | `langgraph`, `agentcore`, `anthropic`, `openai` |
 
-- **No OAuth access:** All `admin_*` tools are omitted from `tools/list` and refused on `tools/call` over OAuth MCP sessions.
+- **No OAuth access:** All `admin_*` tools are omitted from `tools/list` and refused on `tools/call` over OAuth MCP connections.
 - **Explicit confirmation:** Every write action across `admin_*_write` and `admin_import`, plus plaintext secret reads (`admin_credentials_read` with `action: "read_notify_secret"`), requires `confirm: true` explicitly; missing or `false` fails with `confirmation_required`.
-- **Once-only secrets and redaction:** Newly created or rotated tokens, AgentCore access keys, webhook signing secrets, and plaintext notify secret reads are returned once in the tool response (`Cache-Control: no-store`) and redacted from logs, `tool_call_*` events, and transcripts. Sensitive admin tools are also excluded when installing MCP tools inside camelRun agents (direct or codemode), so admin secrets never enter agent context, history, or search indexes.
+- **Once-only secrets and redaction:** Newly created or rotated tokens, AgentCore access keys, webhook signing secrets, and plaintext notify secret reads are returned once in the tool response (`Cache-Control: no-store`) and redacted from logs, `tool_call_*` events, and transcripts. Sensitive admin tools are also excluded when installing MCP tools inside camelRun sessions (direct or codemode), so admin secrets never enter session context, history, or search indexes.
 - **No self-escalation:** `create_token` enforces the same scope check as the REST API; a key cannot mint broader scopes than it holds.
 - **Account and tenant deletion:** There is no public REST route for self-serve account or tenant deletion, so no MCP deletion tool is exposed.
 
-OpenTelemetry export configuration also requires an API key with `admin` scope via `get_otel_export`, `set_otel_export`, `test_otel_export`, and `delete_otel_export`. See [Export camelRun traces with OpenTelemetry](/camelrun/export).
+OpenTelemetry export configuration also stays on `/mcp` and `/v2/mcp` and requires an API key with `admin` scope via `get_otel_export`, `set_otel_export`, `test_otel_export`, and `delete_otel_export`. See [Export camelRun traces with OpenTelemetry](/camelrun/export).
