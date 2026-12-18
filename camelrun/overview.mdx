@@ -1,12 +1,14 @@
 ---
-title: 'camelRun v2: durable AI agent runtime and camelFS'
+title: 'camelRun: hosted AI agent runtime and camelFS'
 sidebarTitle: 'Overview'
-description: 'camelRun v2 hosts durable keyed AI agents on Cloudflare Durable Objects with camelFS git-backed repositories, Linux containers, MCP, and streaming.'
+description: 'camelRun hosts AI agents and durable sessions with camelFS git-backed repositories, Linux containers, hosted MCP, and live streaming.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/overview.md)
 
-camelRun v2 is camelAI's durable AI agent runtime served at `https://run.camelai.com/v2`. You define an agent by key, give it instructions, built-in suites, MCP servers, HTTP webhook tools, or local tools served over a hibernatable WebSocket. camelRun runs the model loop, stores conversation history and Git-backed workspace files in `camelFS`, compacts long contexts, executes `bash` inside persistent Linux containers (Node 24, Python 3, git, ripgrep), and wakes agents on schedules or inbound channels.
+camelRun is camelAI's hosted AI agent runtime served at `https://run.camelai.com/v3`. You create a reusable agent with instructions, a model, built-in suites, MCP servers, HTTP webhook tools, or local tools, then open a keyed session for each person or job. camelRun runs the model loop, stores conversation history and Git-backed workspace files in `camelFS`, compacts long contexts, executes `bash` inside persistent Linux containers (Node 24, Python 3, git, ripgrep), and wakes sessions on schedules or inbound channels.
+
+Moving an existing v2 integration? v2 keeps working on the same tenant, history, files, billing, and keys; see [Moving from v2](/camelrun/v2-to-v3).
 
 <Frame caption={<>Music: “Divider” by <a href="https://chriszabriskie.com" target="_blank" rel="noopener noreferrer">Chris Zabriskie</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer license">CC BY 4.0</a>. Edited for this film.</>}>
   <div style={{ position: 'relative', paddingTop: '56.25%' }}>
@@ -22,8 +24,10 @@ camelRun v2 is camelAI's durable AI agent runtime served at `https://run.camelai
 </Frame>
 
 <Note>
-**Upgrading from camelRun v1?** `/v1/*` and `/clients/*` were retired on 2026-11-21 and return `410 V1_OPERATION_RETIRED`. camelRun v2 replaces `/v1/*` with `/v2/*`, replaces mutable volumes and mounts with `camelFS` git-backed repositories (`/v2/repos`), serves per-agent MCP at `/v2/agents/:idOrKey/mcp`, and moves end-user credit enforcement to your application with `spendLimitUsd`. See [Migrating from v1 to v2](/camelrun/v1-to-v2).
+**Upgrading from camelRun v1?** `/v1/*` and `/clients/*` were retired on 2026-11-21 and return `410 V1_OPERATION_RETIRED`. The v2 API replaced `/v1/*` with `/v2/*`, replaced mutable volumes and mounts with `camelFS` git-backed repositories (`/v2/repos`), added per-session MCP at `/v2/agents/:idOrKey/mcp`, and moved credit enforcement to your application with `spendLimitUsd`. See [Migrating from v1 to v2](/camelrun/v1-to-v2), then [Moving from v2](/camelrun/v2-to-v3) for the v3 API.
 </Note>
+
+The published TypeScript SDK (`@camelai/run` 2.0.1) calls the v2 API for now, where `client.agents.upsert` creates or updates a session by key:
 
 ```ts TypeScript
 import { CamelRun, defineTool } from "@camelai/run";
@@ -56,22 +60,24 @@ client.close();
 
 | | |
 | --- | --- |
-| **API base** | `https://run.camelai.com/v2` |
-| **Hosted tenant MCP** | `https://run.camelai.com/mcp` (and `/v2/mcp`) |
-| **Per-agent MCP** | `https://run.camelai.com/v2/agents/:idOrKey/mcp` |
-| **Health check** | `GET /v2/health` |
-| **JWKS (runtime tool auth)** | `GET /v2/.well-known/jwks.json` |
+| **API base** | `https://run.camelai.com/v3` (some endpoints remain on `/v2`; see below) |
+| **Hosted tenant MCP** | `https://run.camelai.com/v3/mcp` (v2 catalog at `/mcp` and `/v2/mcp`) |
+| **Per-session MCP (v2)** | `https://run.camelai.com/v2/agents/:idOrKey/mcp` |
+| **Health check (v2)** | `GET /v2/health` |
+| **JWKS (runtime tool auth, v2)** | `GET /v2/.well-known/jwks.json` |
 | **Default model** | `azure/gpt-6.1-terra` (`azure/gpt-6-luna` on `$1.00` starter trial credit) |
-| **TypeScript SDK** | `@camelai/run` (`2.0.0`, zero dependencies) |
+| **TypeScript SDK** | `@camelai/run` (`2.0.1`, zero dependencies; calls the v2 API) |
+
+Endpoints without a v3 equivalent (such as `camelFS` repositories, channels, voice, images, provider keys, WebSockets, health, and JWKS) stay on `/v2` for now. In v2 paths a session is called an agent.
 
 ## What you get
 
 <CardGroup cols={2}>
-  <Card title="Durable keyed agents" icon="database" href="/camelrun/concepts">
-    Upsert an agent by key with `PUT /v2/agents/:key`. History, schedules, pending inputs, and configuration persist until you delete it.
+  <Card title="Agents and durable sessions" icon="database" href="/camelrun/concepts">
+    Create reusable agents at `POST /v3/agents` and open keyed sessions at `POST /v3/sessions`. History, schedules, pending inputs, and settings persist until you delete the session.
   </Card>
   <Card title="camelFS repositories and Linux containers" icon="folder-git-2" href="/camelrun/files">
-    Every agent can bind a Git-backed repository at `/workspace` with atomic commits, branches, checkpoints, restore, and persistent Linux `bash` containers.
+    Every session can bind a Git-backed repository at `/workspace` with atomic commits, branches, checkpoints, restore, and persistent Linux `bash` containers.
   </Card>
   <Card title="Tools anywhere" icon="wrench" href="/camelrun/tools">
     Run tools locally over a hibernatable WebSocket, behind HTTP webhooks, via signed MCP servers with runtime JWTs, or with built-in suites.
@@ -80,16 +86,16 @@ client.close();
     Pause runs on `ask_human`, tool approvals, or signed MCP form and URL elicitations, then resume from any process.
   </Card>
   <Card title="Replay workflows and delegation" icon="git-branch" href="/camelrun/workflows">
-    Delegate work to child agents or run deterministic replay-cached JavaScript workflows with `wf.agent`, `wf.parallel`, and `wf.bash`.
+    Delegate work to child sessions or run deterministic replay-cached JavaScript workflows with `wf.agent`, `wf.parallel`, and `wf.bash`.
   </Card>
   <Card title="Schedules and dreaming" icon="calendar-clock" href="/camelrun/schedules">
-    Wake agents on intervals or cron expressions, and consolidate long-term memory into `/workspace/MEMORY.md` while idle.
+    Wake sessions on intervals or cron expressions, and consolidate long-term memory into `/workspace/MEMORY.md` while idle.
   </Card>
   <Card title="Stateless runs and decisions" icon="zap" href="/camelrun/stateless-runs">
-    Run one-shot prompts at `POST /v2/runs` or classify inputs into calibrated probabilities with `POST /v2/decisions`.
+    Run one-shot prompts at `POST /v3/runs` or classify inputs into calibrated probabilities with `POST /v2/decisions` (v2 endpoint).
   </Card>
   <Card title="Channels, voice, media, and webhooks" icon="radio" href="/camelrun/channels">
-    Connect Telegram, Slack, email, and HTTP channels to scoped durable agents, run realtime voice calls and sessions, render SVGs, and verify signed webhooks.
+    Connect Telegram, Slack, email, and HTTP channels to scoped sessions, run realtime voice calls and sessions, render SVGs, and verify signed webhooks.
   </Card>
 </CardGroup>
 
@@ -97,15 +103,15 @@ client.close();
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/camelrun/quickstart">
-    Create an API key in `run.camelai.com/console`, run your first agent in one `curl` call, or connect via Hosted MCP.
+    Create an API key in `run.camelai.com/console`, create an agent and run your first session with `curl`, or connect via Hosted MCP.
   </Card>
   <Card title="Build a chat app" icon="messages-square" href="/camelrun/chat-app">
-    Stream runs into your UI over SSE or WebSocket without exposing your tenant API key.
+    Stream session runs into your UI over SSE or WebSocket without exposing your tenant API key.
   </Card>
   <Card title="Files and CamelFS" icon="folder-git-2" href="/camelrun/files">
     Work with Git-backed repositories, commits, attachments, and persistent bash sessions.
   </Card>
   <Card title="REST and WebSocket API" icon="code" href="/camelrun/api">
-    Complete reference for every `/v2/*` endpoint and WebSocket frame.
+    Complete reference for the v3 and v2 REST endpoints and WebSocket frames.
   </Card>
 </CardGroup>

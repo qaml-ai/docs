@@ -1,12 +1,12 @@
 ---
-title: 'Human input: approvals, questions, and MCP elicitations in camelRun v2'
+title: 'Human input, tool approvals, and elicitations in camelRun'
 sidebarTitle: 'Human input'
-description: 'Pause camelRun v2 runs for human answers, tool approvals, or signed MCP form and URL elicitations, then resume via /v2/agents/:idOrKey/inputs.'
+description: 'Pause camelRun runs for answers, tool approvals, or signed MCP elicitations, then resume via /v3/sessions/{session}/inputs.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/human-input.md)
 
-A camelRun v2 run can pause mid-turn and wait for human input without holding an open connection. When paused, the run's status becomes `input_required`, its `inputs` array lists the pending `PendingInputView` record, and an `input_required` event (and `run.input_required` webhook) is emitted.
+A camelRun run can pause mid-turn and wait for a person to respond without holding an open connection. When paused, the run's status becomes `input_required`, the session's `state` becomes `waiting`, the run's `inputs` array lists the pending `PendingInputView` record, and an `input_required` event (and `run.input_required` webhook) is emitted.
 
 Answering the input resumes the exact paused turn state, even hours later or from a different server process.
 
@@ -14,7 +14,9 @@ Answering the input resumes the exact paused turn state, even hours later or fro
 
 ### 1. The model asks a question (`ask_human`)
 
-Include `"human"` in `builtins`. When the model needs clarification or confirmation, it calls `ask_human({ question, options? })`, creating a pending input with `kind: "question"`.
+Include `"human"` in `builtins` on an agent or session. When the model needs clarification or confirmation, it calls `ask_human({ question, options? })`, creating a pending input with `kind: "question"`.
+
+The TypeScript SDK (`@camelai/run` 2.x) examples below call v2 endpoints, where a session is called an `agent` in code:
 
 ```ts
 const agent = await client.agents.upsert("ops-assistant", {
@@ -63,33 +65,65 @@ When responding to `kind: "approval"`, you must pass an explicit boolean `approv
 - `{ approved: true }` executes the tool and continues the turn.
 - `{ approved: false }` skips the tool, tells the model the action was denied, and lets the turn continue.
 
+#### Approval summaries
+
+An approval can include `prompt.summary` alongside `tool`, `args`, and `message`. Read it on `runs[].inputs[]` from `GET /v3/sessions/{session}/inputs` or the hosted `/v3/mcp` tool `list_inputs`. The same prompt appears on the run, on `input_required` events, and in webhooks that include the prompt. Always check the actual arguments before approving because the summary can come from the model.
+
+Set `tools[].approvalSummary` on an agent or session:
+
+```json
+{
+  "name": "refund",
+  "requiresApproval": true,
+  "approvalSummary": "${{amount}} refund on order #{{order}}",
+  "parameters": {
+    "type": "object",
+    "properties": { "amount": { "type": "string" }, "order": { "type": "string" } },
+    "required": ["amount", "order"]
+  }
+}
+```
+
+With `amount` set to `"240.00"` and `order` set to `"51302"`, this displays `$240.00 refund on order #51302`.
+
+- For model-written text, declare a string parameter named `summary` with a description explaining what to include, and set `approvalSummary` to `"{{summary}}"`. It remains a normal argument passed to the tool; no argument is added automatically.
+- Setting `approvalSummary` alone does not require approval; you must still set `requiresApproval: true`.
+- Templates accept literal text and top-level `{{name}}` substitutions (letters, digits, underscores, and hyphens). Use only non-sensitive fields. Values must be nonblank strings, numbers, or booleans; missing, invalid, or unsafe values omit the whole summary.
+- Templates must fit on one line. Whitespace collapses to single spaces and empty summaries are omitted. Control characters (other than tabs and line breaks) and bidirectional formatting controls are rejected. Templates over 500 UTF-16 code units are rejected, and expansions over 500 code units are omitted in full.
+
 ### 3. Signed MCP approval and elicitation
 
-An MCP server configured with `auth: { type: "runtime" }` can pause a tool call by returning `resultType: "input_required"` in its JSON-RPC result with one entry in `inputRequests` and an optional `requestState` string (up to 64 KiB):
+An MCP server configured with `auth: { type: "runtime" }` can pause a tool step by returning `resultType: "input_required"` in its JSON-RPC result with one entry in `inputRequests` and an optional `requestState` string (up to 64 KiB):
 
-- **Approval** (`method: "agent-runtime/approval"`): Pauses with `kind: "approval"`. After approval, camelRun re-invokes `tools/call` with the original `agent-runtime/idempotencyKey` and a signed `approval` claim (`{ input, by: { id }, at }`) in the runtime JWT.
+- **Approval** (`method: "agent-runtime/approval"`): Pauses with `kind: "approval"`. You can include literal text in `"summary"` (for example `{"method":"agent-runtime/approval","summary":"Refund $240"}`, up to 500 UTF-16 code units). After approval, camelRun re-invokes `tools/call` with the original `agent-runtime/idempotencyKey` and a signed `approval` claim (`{ input, by: { id }, at }`) in the runtime JWT.
 - **Form elicitation** (`method: "elicitation/create"`, `params: { mode: "form", message, requestedSchema }`): Pauses for structured form fields. Submit `approved: true` with an object in `answer` (or `approved: false` to decline). camelRun resumes `tools/call` with `inputResponses: { [key]: { action: "accept" | "decline", content } }` and `requestState`.
 - **URL elicitation** (`method: "elicitation/create"`, `params: { mode: "url", message, url, elicitationId }`): Pauses for an out-of-band HTTPS step (for example OAuth or checkout). Resume with `approved: true` (or `false` to decline).
 
 <Warning>
-Responding to signed MCP inputs requires a **tenant API key** (`cr_live_...`). Scoped agent tokens (`agt_tok_...`) receive `403 forbidden` when attempting to answer signed MCP approvals or elicitations. Keep your tenant API key on your server and verify the user's permission before calling `POST /v2/agents/:idOrKey/inputs/:inputId`.
+Responding to signed MCP inputs requires a **tenant API key** (`cr_live_...`). Scoped session tokens (`agt_tok_...`) receive `403 forbidden` when attempting to answer signed MCP approvals or elicitations. Keep your tenant API key on your server and verify the person's permission before calling `POST /v3/sessions/{session}/inputs/{inputId}`.
 </Warning>
 
 ## Listing and answering inputs
 
+To find sessions across your team that are waiting for an answer or approval, query `GET /v3/sessions?state=waiting` (or `list_sessions` on `/v3/mcp`).
+
 ### List pending inputs
 
+Call `GET /v3/sessions/{session}/inputs` (or the hosted `/v3/mcp` tool `list_inputs`):
+
 ```bash
-curl -s "https://run.camelai.com/v2/agents/ops-assistant/inputs" \
+curl -s "https://run.camelai.com/v3/sessions/ops-assistant/inputs" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 ```
 
-Returns `{ "runs": [ RunRecord, ... ] }` containing every run on the agent with unexpired pending inputs.
+Returns `{ "runs": [ RunRecord, ... ] }` along with v3 read metadata (`scope`, `coverage`, `nextCursor`), containing every run on the session with unexpired pending inputs.
 
 ### Respond to an input
 
+Call `POST /v3/sessions/{session}/inputs/{inputId}` (or the hosted `/v3/mcp` tool `answer_input`):
+
 ```bash
-curl -s -X POST "https://run.camelai.com/v2/agents/ops-assistant/inputs/$INPUT_ID" \
+curl -s -X POST "https://run.camelai.com/v3/sessions/ops-assistant/inputs/$INPUT_ID" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -103,14 +137,16 @@ curl -s -X POST "https://run.camelai.com/v2/agents/ops-assistant/inputs/$INPUT_I
 | --- | --- | --- |
 | `approved` | `boolean` | Required for `kind: "approval"`. Defaults to `true` for `kind: "question"`. |
 | `answer` | `unknown` | Answer payload for `ask_human` questions or form elicitation (must be a JSON object for MCP `form` mode). |
+| `message` | `string` | Optional message accompanying the response. |
 | `wait` | `boolean` | Defaults to `true` (waits for the resumed turn to settle). Pass `false` to return immediately and watch SSE events. |
-| `actor` | `string` | Required (with a tenant API key) when the paused run was started with `actor`. Must match the run's `actor`, otherwise returns `403 input_actor_mismatch`. |
+| `actor` | `string` | Required (with a tenant API key) when the paused run was started with `actor` (identifying the person). Must match the run's `actor`, otherwise returns `403 input_actor_mismatch`. |
 
 ## Input lifecycle and errors
 
 Each `PendingInputView` contains `{ id, runId, toolCallId, kind, prompt, status, expiresAt }`.
 
+- Requesting inputs for an unknown session returns `404 session_not_found`.
 - Answering an already resolved input returns `409 input_already_resolved`.
 - Answering after `expiresAt` marks the input `expired` and returns `410 input_expired`.
 - Answering with a mismatched `actor` or missing tenant credential on an actor-bound run returns `403 input_actor_mismatch`.
-- Resolving an input emits `input_resolved` and `run_resumed` on the agent's event stream.
+- Resolving an input emits `input_resolved` and `run_resumed` on the session's event stream.

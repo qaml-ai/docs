@@ -1,16 +1,18 @@
 ---
-title: 'Multi-agent delegation and coordination in camelRun v2'
+title: 'Multi-agent delegation, handoffs, and coordination in camelRun'
 sidebarTitle: 'Multi-agent'
-description: 'Delegate work to child agents synchronously or asynchronously using the delegate built-in suite, definitions, and forked repositories.'
+description: 'Delegate work to child sessions with the delegate built-in, tag handoffTools to end runs cleanly, and coordinate sessions in parallel.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/multi-agent.md)
 
-In camelRun v2, a parent agent can delegate tasks to specialist child agents using the `delegate` built-in suite, or your application code can coordinate multiple keyed agents directly.
+In camelRun, a parent session can delegate tasks to specialist child sessions using the `delegate` built-in suite, tag tools in `handoffTools` to end a run cleanly on handoff, or let your application coordinate multiple keyed sessions directly.
 
 ## Enabling delegation (`builtins: ["delegate"]`)
 
-First, optionally create reusable [definitions](/camelrun/definitions) for specialist workers, then enable `"delegate"` on the lead agent:
+First, optionally create reusable [agents](/camelrun/agents) for specialist workers, then enable `"delegate"` on the lead session (or on its agent).
+
+The TypeScript SDK (`@camelai/run` 2.x) examples below call v2 endpoints, where an agent is called a `definition` and a session is called an `agent` in code:
 
 ```ts
 await client.definitions.upsert("code-reviewer", {
@@ -32,22 +34,53 @@ console.log(run.text);
 
 ## Delegation tools
 
-Enabling `builtins: ["delegate"]` exposes four tools to the parent agent:
+Enabling `builtins: ["delegate"]` exposes four tools to the parent session. The built-in tool names and parameter names keep their v2 names: `definition` selects an agent slug, and `childAgentId` is the child session's ID:
 
 | Tool | Behavior | Parameters |
 | --- | --- | --- |
-| `delegate` | Starts a child agent run, waits for it to finish, and returns its output synchronously. | `prompt` (required), `definition?`, `key?`, `model?`, `instructions?`, `forkRepo?` |
-| `spawn_agent` | Starts an asynchronous child agent run and returns a handle (`childId`, `childAgentId`, `runId`) immediately so the parent can spawn multiple workers in parallel. | `prompt` (required), `definition?`, `key?`, `model?`, `instructions?`, `forkRepo?` |
-| `send_message` | Sends a follow-up prompt or mid-turn steer (`whileRunning: "queue" \| "steer"`) to a spawned child agent. | `childId` (required), `prompt` (required), `whileRunning?` |
-| `wait_agent` | Waits for an asynchronous child agent run to complete and returns its result. | `childId` (required), `runId?` |
+| `delegate` | Starts a child session run, waits for it to finish, and returns its output synchronously. | `prompt` (required), `definition?`, `key?`, `model?`, `instructions?`, `forkRepo?` |
+| `spawn_agent` | Starts an asynchronous child session run and returns a handle (`childId`, `childAgentId`, `runId`) immediately so the parent can spawn multiple workers in parallel. | `prompt` (required), `definition?`, `key?`, `model?`, `instructions?`, `forkRepo?` |
+| `send_message` | Sends a follow-up prompt or mid-turn steer (`whileRunning: "queue" \| "steer"`) to a spawned child session. | `childId` (required), `prompt` (required), `whileRunning?` |
+| `wait_agent` | Waits for an asynchronous child session run to complete and returns its result. | `childId` (required), `runId?` |
 
-### Forking repositories for child agents (`forkRepo: true`)
+### Forking repositories for child sessions (`forkRepo: true`)
 
-Pass `forkRepo: true` (or instruct the lead agent to use it) when a child agent should experiment on an isolated copy of the parent's CamelFS repository without mutating the parent's working branch. camelRun forks the parent's lineage for the child agent automatically.
+Pass `forkRepo: true` (or instruct the lead session to use it) when a child session should experiment on an isolated copy of the parent's CamelFS repository without mutating the parent's working branch. camelRun forks the parent's lineage for the child session automatically.
 
-## Coordinating agents from your own code
+## Tool handoffs (`handoffTools`)
 
-Because every agent is addressed by key, you can run independent agents in parallel from your backend with `Promise.all`:
+Set `handoffTools` on an agent (`POST /v3/agents`, `PUT /v3/agents/{agent}`, or `PATCH /v3/agents/{agent}`) to a list of distinct tool names, for example `["transfer_to_support"]`. New sessions snapshot the list from their agent unless you override `handoffTools` on `POST /v3/sessions`. Pass `[]` to clear it.
+
+```bash
+# Tag an existing tool as a handoff tool on the "help" agent
+curl -s -X PATCH "https://run.camelai.com/v3/agents/help" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "handoffTools": ["transfer_to_support"] }'
+
+# Create a session that snapshots the agent's handoffTools
+curl -s -X POST "https://run.camelai.com/v3/sessions" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "agent": "help", "key": "ticket-42" }'
+
+# List runs that ended with a confirmed handoff
+curl -s "https://run.camelai.com/v3/runs?handedOff=true" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+Handoff behavior:
+
+- Tagging a tool in `handoffTools` does not grant access to it; the tool must already be configured on the agent or session.
+- When an acknowledged tagged tool succeeds, it asks camelRun to end the run without another model request. In a parallel tool round, every tool step in that round must request termination. Nested calls cannot stop their enclosing program.
+- When the run ends on that tool round and settlement succeeds, the run finishes with `status: "completed"`, `handedOff: true`, and `handoff: { tool, callId, at }` (where `at` is the run end timestamp in Unix milliseconds).
+- Attempts, tool errors, timeouts, and cancelled runs do not count as handoffs. A subsequent spend-limit or grader failure remains a failure. Grading stays in `outcome`.
+- A session's `handedOff` field follows its latest indexed run.
+- Filter indexed runs and summaries with `handedOff=true` or `handedOff=false` on `GET /v3/runs` and `GET /v3/runs/summary` (or pass a boolean `handedOff` to `list_runs` and `summarize_runs` on hosted `/v3/mcp`).
+
+## Coordinating sessions from your own code
+
+Because every session is addressed by key, you can run independent sessions in parallel from your backend with `Promise.all` (using the v2 SDK below, where `client.agents.upsert` creates a session and `definition` references an agent slug):
 
 ```ts
 const [billingAgent, infraAgent] = await Promise.all([

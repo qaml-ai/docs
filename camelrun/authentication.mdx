@@ -1,14 +1,14 @@
 ---
-title: 'camelRun v2 authentication: API keys, agent tokens, and runtime JWTs'
+title: 'camelRun authentication: API keys, session tokens, and JWTs'
 sidebarTitle: 'Authentication'
-description: 'How to authenticate to camelRun v2 with tenant API keys (cr_live_), scoped agent tokens (agt_tok_), admin keys, and runtime tool identity JWTs.'
+description: 'Authenticate to camelRun with team API keys (cr_live_), scoped session tokens (agt_tok_), OAuth grants, admin keys, and runtime tool identity JWTs.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/authentication.md)
 
-camelRun v2 uses three credential types, each formatted to route directly to the target tenant or agent Durable Object without a central database lookup.
+camelRun supports team API keys, scoped session tokens, OAuth grants, operator admin keys, and signed runtime tool JWTs.
 
-## 1. Tenant API keys (`cr_live_...`)
+## 1. Team API keys (`cr_live_...`)
 
 Format: `cr_live_<tenantId>.<id>_<secret>`
 
@@ -18,9 +18,13 @@ Send as an HTTP Bearer header:
 Authorization: Bearer cr_live_tnt_0123456789abcdef.a1b2c3d4e5f6_...
 ```
 
-Tenant API keys grant full access to all tenant routes: managing tokens, providers, key scopes, definitions, repos, agents, stateless runs, decisions, channels, media, voice calls, webhooks, billing, and usage. Keep them strictly on your server.
+A full-access team API key works on both v3 and v2 endpoints. It grants access to agents, sessions, runs, models, people, goals, issues, analytics, webhooks, billing, usage, and the v2 routes for tokens, providers, key scopes, repos, channels, voice, media, and decisions. Keep team keys strictly on your server.
 
-### Manage tenant API keys (`/v2/tokens`)
+Stored scope names are unchanged in v3. A restricted tenant key that holds only session permissions such as `agent:*` has no session binding, so it cannot manage agents, create or access sessions, or query their runs in v3. Use a session's own `agt_tok_` token for single-session access.
+
+### Manage team API keys (`/v2/tokens`)
+
+Key management endpoints are v2 for now because v3 does not expose them yet. The TypeScript SDK below calls those v2 routes directly:
 
 ```ts
 // Create an additional key
@@ -36,42 +40,60 @@ await client.tokens.delete(created.id);
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /v2/tokens` | Mint a new tenant API key (`{ name?, scopes? }`), returns `201` with `token` shown once |
-| `GET /v2/tokens` | List active tenant API keys (`{ tokens }`) |
-| `DELETE /v2/tokens/:id` | Revoke a tenant API key |
-| `GET /v2/me` | Verify the key and inspect tenant ID, name, balance, tier, and concurrency |
+| `POST /v2/tokens` | Mint a new team API key (`{ name?, scopes? }`), returns `201` with `token` shown once (v2) |
+| `GET /v2/tokens` | List active team API keys (`{ tokens }`) (v2) |
+| `DELETE /v2/tokens/:id` | Revoke a team API key (v2) |
+| `GET /v3/me` | Verify the key and inspect `tenantId` and `busySessions` (`active`, `limit`, `queued`) |
 
-## 2. Scoped agent tokens (`agt_tok_...`)
+## 2. Scoped session tokens (`agt_tok_...`)
 
-Format: `agt_tok_<tenantId>.<agentId>.<secret>`
+Format: `agt_tok_<tenantId>.<sessionId>.<secret>`
 
-Returned as `agentToken` when you upsert (`PUT /v2/agents/:key`) or fork (`POST /v2/agents/:idOrKey/fork`) an agent. Send via `Authorization: Bearer agt_tok_...` or via `?token=agt_tok_...` on SSE (`GET /v2/agents/:idOrKey/events`) and WebSocket (`GET /v2/agents/:idOrKey/ws`, `GET /v2/voice/sessions/:id/ws`) endpoints.
+In v3, `sessionToken` is the name of v2's `agentToken`, using the same `agt_tok_` format and permissions (`agent:read`, `agent:run`, and `agent:input`).
 
-What an agent token **can** do (for that one agent only):
+`POST /v3/sessions` returns `sessionToken` on authorized creation only. Keep it private: retries do not issue a new token, and hosted MCP (`/v3/mcp`) omits session tokens.
 
-- Read agent state (`GET /v2/agents/:idOrKey`), runs, history, events, schedules, and pending inputs
-- Start runs (`POST /v2/agents/:idOrKey/runs` without `actor`), abort runs, compact/reset context, run workflows, trigger dreaming
-- Open WebSocket tool/event sessions (`/v2/agents/:idOrKey/ws`), per-agent MCP (`/v2/agents/:idOrKey/mcp`), and voice sessions (`/v2/voice/sessions`)
-- Answer standard `ask_human` and `requiresApproval` inputs (`POST /v2/agents/:idOrKey/inputs/:inputId`) on non-actor runs
+Send a session token via `Authorization: Bearer agt_tok_...`. On the v2 WebSocket endpoints (`GET /v2/agents/:idOrKey/ws` and `GET /v2/voice/sessions/:id/ws`), you can also pass `?token=agt_tok_...`. In v2 paths a session is called an agent.
 
-What an agent token **cannot** do (returns `403 forbidden`):
+What a session token **can** do (for that one session only):
 
-- Access any other agent (`403 forbidden`)
-- Modify agent configuration (`PUT /v2/agents/:key`, `PATCH /v2/agents/:idOrKey/model`, `PATCH /v2/agents/:idOrKey/spend-limit`, `PUT /v2/agents/:idOrKey/repo`), fork, delete, or import history
+- Read session state (`GET /v3/sessions/{session}`), its own live runs (`GET /v3/sessions/{session}/runs`, `GET /v3/runs/{runId}`), steps (`/calls`), artifacts, history, events, schedules, and pending inputs
+- Start runs (`POST /v3/sessions/{session}/messages` or `/runs` without `actor`), cancel or abort runs, compact or reset context, trigger dreaming, and run v2 workflows (`POST /v2/agents/:idOrKey/workflows`)
+- Open v2 WebSocket connections (`/v2/agents/:idOrKey/ws`), per-session MCP (`/v2/agents/:idOrKey/mcp`), and voice sessions (`/v2/voice/sessions`)
+- Answer standard `ask_human` and `requiresApproval` inputs (`POST /v3/sessions/{session}/inputs/{inputId}`) on runs not bound to an `actor`
+
+What a session token **cannot** do (returns `403 forbidden`):
+
+- Access any sibling session
+- Manage agents (`/v3/agents`) or modify session configuration (`PATCH /v3/sessions/{session}/model`, `PATCH /v3/sessions/{session}/spend-limit`, `PUT /v3/sessions/{session}/repo`), fork, delete, or import history
 - Create or delete schedules
-- Set `actor` on runs or respond to actor-bound runs or signed MCP tool approvals/elicitations
-- Access tenant management routes (`/v2/tokens`, `/v2/providers`, `/v2/definitions`, `/v2/repos`, `/v2/billing`, `/v2/usage`, `/v2/webhooks`, `/v2/channels`, `/v2/runs`, `/v2/decisions`, media endpoints)
+- Set `actor` on runs or respond to actor-bound runs or signed MCP tool approvals and elicitations
+- Read the team model catalog (`/v3/models`), manage issues (`/v3/issues`), manage webhooks (`/v3/webhooks`), or query team data (`/v3/me`, `/v3/limits`, `/v3/billing`, `/v3/usage`, `/v3/people`, `/v3/slots/history`)
+- Access team-only v2 routes (`/v2/tokens`, `/v2/providers`, `/v2/repos`, `/v2/channels`, `/v2/decisions`, media endpoints)
 
-## 3. Operator admin key (`X-Admin-Key`)
+## 3. OAuth grants
 
-Self-hosted and platform operators supply `X-Admin-Key: <ADMIN_SECRET>` on bootstrap and credit-grant routes:
+OAuth tokens work with v3 REST routes and hosted MCP (`/v3/mcp`):
+
+- The `agents` grant covers plain agent configurations, session creation, forks, and slot history (`GET /v3/slots/history`).
+- Also grant `credential:write` to attach or detach stored credentials, change or delete agent defaults that use them, or create or fork a session that inherits them (including credential references for MCP servers and GitHub repositories).
+- Reading the model catalog (`GET /v3/models`, `GET /v3/models/{id}`) requires model or agent read access.
+- Updating issue state (`PATCH /v3/issues/{id}`) requires write access.
+- `/v3/me`, `/v3/limits`, `/v3/billing`, `/v3/usage`, and `/v3/people` require a team API key rather than an OAuth token.
+- Analytics SQL queries (`POST /v3/analytics/sql`) keep the same OAuth column restrictions as v2.
+
+## 4. Operator admin key (`X-Admin-Key`)
+
+These bootstrap and credit-grant endpoints are v2 for now. Self-hosted and platform operators supply `X-Admin-Key: <ADMIN_SECRET>`:
 
 - `POST /v2/tenants`: Create a new tenant (`{ name, initialCreditsUsd?, tier?, monthlyCapUsd?, concurrencyLimit?, rateLimitRpm? }`), returning `201 { tenantId, name, apiKey, balanceUsd }`.
 - `POST /v2/billing/credits`: Add credits idempotently (`{ tenantId?, amountUsd, refId, note? }`).
 
-## 4. Runtime tool identity JWTs (`GET /v2/.well-known/jwks.json`)
+## 5. Runtime tool identity JWTs (`GET /v2/.well-known/jwks.json`)
 
-When an agent calls a remote MCP server configured with `auth: { type: "runtime" }`, camelRun signs a 2-minute EdDSA (`Ed25519`) JWT in `Authorization: Bearer <jwt>`. Your MCP server verifies it using the public JWK set published at:
+This JWKS discovery endpoint is v2 for now. When a session calls a remote MCP server configured with `auth: { type: "runtime" }`, camelRun signs a 2-minute EdDSA (`Ed25519`) JWT in `Authorization: Bearer <jwt>`. Existing tool identity JWT claims (`agent`, `definition`, `client_id`) and the `X-CamelRun-Agent` header keep their v2 wire names.
+
+Your MCP server verifies the token using the public JWK set published at:
 
 ```bash
 curl -s "https://run.camelai.com/v2/.well-known/jwks.json"

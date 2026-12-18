@@ -1,33 +1,51 @@
 ---
-title: 'Models, provider keys, key scopes, and spend limits in camelRun v2'
+title: 'Models, provider keys, key scopes, and spend limits in camelRun'
 sidebarTitle: 'Models and keys'
-description: 'List available models with GET /v2/models, store encrypted provider keys and key scopes, and update agent models or spend limits safely.'
+description: 'List models with GET /v3/models, store encrypted provider keys and key scopes, and update session models or spend limits safely.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/models-and-keys.md)
 
-camelRun v2 routes model calls through platform keys (billed against your tenant balance) or your own provider API keys sealed with AES-GCM inside your tenant Durable Object.
+camelRun routes model steps through platform keys (billed against your tenant balance) or your own provider API keys sealed at rest with AES-GCM.
 
-## List available models (`GET /v2/models`)
+## List and inspect models (`GET /v3/models`)
 
-Query `GET /v2/models` with your tenant API key to inspect the catalog and see which models are currently available to your tenant (or a specific `keyScope`):
+Query `GET /v3/models` (or the hosted `/v3/mcp` tool `list_models`) with a team API key (`cr_live_...`) or an OAuth grant with model or agent read access. Session tokens (`agt_tok_...`) cannot read the team catalog.
+
+`GET /v3/models` lists usable models by default and returns `models`, `total`, `defaultModel`, and v3 read metadata (`scope`, `coverage`, `nextCursor`):
 
 ```bash
-curl -s "https://run.camelai.com/v2/models?available=true" \
+# List usable models for your tenant (default)
+curl -s "https://run.camelai.com/v3/models" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+# Include unavailable models with their unavailableReason
+curl -s "https://run.camelai.com/v3/models?include=unavailable" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+# Read one model by URL-encoded catalog ID
+curl -s "https://run.camelai.com/v3/models/azure%2Fgpt-6-luna" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 ```
 
-Query parameters:
+Query parameters for `GET /v3/models`:
 
 - `provider`: filter by provider name (for example `openai`, `anthropic`, `gemini`, `openrouter`, `azure`).
-- `available=true`: return only models backed by a configured tenant key, key scope, or platform key.
+- `q`: search model IDs and aliases.
+- `include=unavailable` or `available=false`: include unavailable models alongside usable ones, with an `unavailableReason`.
 - `keyScope`: check availability against a named key scope instead of tenant defaults (platform keys are excluded when `keyScope` is set).
+- `reasoning`: filter by reasoning support (`true` or `false`).
+- `detail=false`: return compact rows (defaults to `true`).
+- `limit`: page size (defaults to `30`, capped at `100`).
+- `cursor`: pass `nextCursor` with the same filters until `nextCursor` is `null`.
+
+`GET /v3/models/{id}` (or `get_model` on `/v3/mcp`) returns one full model with read metadata, even when unavailable. URL-encode the entire catalog ID as one path parameter in REST (pass the unescaped ID to `get_model` over MCP). It accepts `keyScope` and returns `404` for an unknown ID. Use the row's `id` for lookup; names in `aliases` are searchable with `q`.
 
 ### Virtual model aliases
 
 | Alias | Resolves to |
 | --- | --- |
-| `camelrun/default` | `azure/gpt-6.1-terra` (or the Worker's configured `DEFAULT_MODEL`; accounts on the `$1.00` starter trial credit use `azure/gpt-6-luna` until they add paid credit or BYOK) |
+| `camelrun/default` | `azure/gpt-6.1-terra` (or your configured default model; accounts on the `$1.00` starter trial credit use `azure/gpt-6-luna` until they add paid credit or BYOK) |
 | `camelrun/fast` | `openrouter/meta/muse-ember` |
 | `camelrun/strong` | `openrouter/google/gemini-4-carbon` |
 | `muse-ember` | `openrouter/meta/muse-ember` |
@@ -36,7 +54,7 @@ On OpenRouter, camelRun enforces **Zero Data Retention** (`provider.data_collect
 
 ## Bring your own provider keys (`/v2/providers`)
 
-Store credentials for `openai`, `openai-responses`, `anthropic`, `gemini` (or `google`), `openrouter`, `azure`, or a custom provider name (`custom/...` or any custom slug with `apiStyle`). Keys are sealed at rest with AES-GCM using `VAULT_SECRET` and never returned in plaintext.
+Provider key endpoints are v2 for now. Store credentials for `openai`, `openai-responses`, `anthropic`, `gemini` (or `google`), `openrouter`, `azure`, or a custom provider name (`custom/...` or any custom slug with `apiStyle`). Keys are sealed at rest with AES-GCM and never returned in plaintext.
 
 ```ts
 await client.providers.set("anthropic", {
@@ -72,13 +90,13 @@ Provider upsert body fields:
 | --- | --- | --- |
 | `apiKey` | `string` | Provider API key (required unless non-empty `headers` are supplied) |
 | `baseUrl` | `string \| null` | Optional custom upstream base URL |
-| `modelAliases` | `Record<string, string>` | Optional map of alias names to upstream model IDs (aliases appear in `GET /v2/models` as `<provider>/<alias>`) |
+| `modelAliases` | `Record<string, string>` | Optional map of alias names to upstream model IDs (aliases appear in `GET /v3/models` as `<provider>/<alias>`) |
 | `headers` | `Record<string, string> \| null` | Optional custom auth/request headers sent upstream |
 | `apiStyle` | `"openai-chat" \| "openai-responses" \| "anthropic" \| "gemini" \| null` | Protocol to speak for custom or gateway endpoints (see [Custom models](/camelrun/custom-models)) |
 
 ## Key scopes (`/v2/key-scopes`)
 
-Key scopes isolate provider credentials per customer, workspace, or environment within a single tenant. A scope name is 1 to 100 characters.
+Key scope endpoints are v2 for now. Key scopes isolate provider credentials per customer, workspace, or environment within a single tenant. A scope name is 1 to 100 characters.
 
 ```bash
 # Store a scoped OpenAI key for customer-42
@@ -98,16 +116,18 @@ curl -s -X DELETE "https://run.camelai.com/v2/key-scopes/customer-42" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 ```
 
-Attach a `keyScope` when upserting an agent (`PUT /v2/agents/:key`), patching its model (`PATCH /v2/agents/:idOrKey/model`), or overriding it on a single run (`POST /v2/agents/:idOrKey/runs` with `{ keyScope }`) or voice call (`POST /v2/voice/calls` with `{ keyScope }`). When a `keyScope` is set, camelRun resolves keys exclusively from that scope and does not fall back to platform keys.
+Attach a `keyScope` when creating a session (`POST /v3/sessions`), patching its model (`PATCH /v3/sessions/{session}/model`), or overriding it on a single run (`POST /v3/sessions/{session}/runs` with `{ keyScope }`) or voice call (`POST /v2/voice/calls` with `{ keyScope }`, v2). When a `keyScope` is set, camelRun resolves keys exclusively from that scope and does not fall back to platform keys.
 
 ## Safe idle updates for model and spend limit
 
-To change an agent's model or spend limit without racing against an active turn or concurrent update, use the compare-and-swap `PATCH` endpoints (tenant API key required):
+To change a session's model or spend limit without racing against an active turn or concurrent update, use the compare-and-swap `PATCH` endpoints (tenant API key required):
 
-### Update model while idle (`PATCH /v2/agents/:idOrKey/model`)
+### Update model while idle (`PATCH /v3/sessions/{session}/model`)
+
+Also available on hosted `/v3/mcp` as `update_session_model`:
 
 ```bash
-curl -s -X PATCH "https://run.camelai.com/v2/agents/support-42/model" \
+curl -s -X PATCH "https://run.camelai.com/v3/sessions/support-42/model" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -117,12 +137,16 @@ curl -s -X PATCH "https://run.camelai.com/v2/agents/support-42/model" \
   }'
 ```
 
-Returns `{ "model": "anthropic/claude-sonnet-4-0", "changed": true }`. Returns `409 model_changed` if the agent's current model does not match `expectedModel`, or `409 agent_busy` if any run is `queued`, `running`, or `input_required`.
+Returns `{ "model": "anthropic/claude-sonnet-4-0", "changed": true }`. Returns `409 model_changed` if the session's current model does not match `expectedModel`, or `409` (`agent_busy`) if any run is `queued`, `running`, or `input_required`.
 
-### Update spend limit while idle (`PATCH /v2/agents/:idOrKey/spend-limit`)
+To find sessions of an agent whose model differs from the agent's current default, query `GET /v3/sessions?agent=help&modelDiffers=true` (or `list_sessions` on `/v3/mcp`). Collect all pages before changing models, since updates remove matched sessions from the filter and can shift cursors, and pass each session's stored `model` as `expectedModel`.
+
+### Update spend limit while idle (`PATCH /v3/sessions/{session}/spend-limit`)
+
+Also available on hosted `/v3/mcp` as `update_session_spend_limit`:
 
 ```bash
-curl -s -X PATCH "https://run.camelai.com/v2/agents/support-42/spend-limit" \
+curl -s -X PATCH "https://run.camelai.com/v3/sessions/support-42/spend-limit" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -131,6 +155,6 @@ curl -s -X PATCH "https://run.camelai.com/v2/agents/support-42/spend-limit" \
   }'
 ```
 
-Returns `{ "spendLimitUsd": 20, "changed": true }`. Returns `409 spend_limit_changed` on mismatch or `409 agent_busy` if the agent has active or pending work.
+Returns `{ "spendLimitUsd": 20, "changed": true }`. Returns `409 spend_limit_changed` on mismatch or `409` (`agent_busy`) if the session has active or pending work.
 
-For per-run spending caps (`spendLimitUsd` on `POST /v2/agents/:idOrKey/runs`, which requires `whileRunning: "queue"`), see [Pricing and billing](/camelrun/pricing#spend-limits).
+For per-run spending caps (`spendLimitUsd` on `POST /v3/sessions/{session}/runs`, which requires `whileRunning: "queue"`), see [Pricing and billing](/camelrun/pricing#spend-limits).

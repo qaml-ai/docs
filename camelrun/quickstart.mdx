@@ -1,12 +1,12 @@
 ---
-title: 'camelRun v2 quickstart: run your first AI agent'
+title: 'camelRun quickstart: run your first agent and session'
 sidebarTitle: 'Quickstart'
-description: 'Create an API key in run.camelai.com/console, run your first durable agent in one curl call, connect via Hosted MCP, or add local tools with @camelai/run.'
+description: 'Create an API key in run.camelai.com/console, create an agent and session with curl, connect via Hosted MCP, or add local tools with @camelai/run.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/quickstart.md)
 
-Get a durable camelRun v2 agent running in under a minute at `https://run.camelai.com`.
+Create a camelRun agent and run your first session in under a minute at `https://run.camelai.com`.
 
 <Note>
 Every verified sign-up (Google, GitHub, or email) starts with **`$1.00` in free model credit** gated to **`azure/gpt-6-luna`** until you add paid credit or your own provider key (BYOK), plus **`$5` in BYOK runtime credit**. See [Pricing and billing](/camelrun/pricing).
@@ -20,78 +20,99 @@ Sign in to the console at [run.camelai.com/console](https://run.camelai.com/cons
 export CAMELRUN_API_KEY="cr_live_..."
 ```
 
-Keep tenant API keys on your server. Never ship `cr_live_...` keys to browser code. For client-side apps, use the agent's scoped token (`agt_tok_...`) instead.
+Keep tenant API keys on your server. Never ship `cr_live_...` keys to browser code. For client-side apps, use the session's scoped token (`agt_tok_...`) instead.
 
-## 2. Run your first agent in one `curl` call
+## 2. Create an agent and run your first session
 
-`PUT /v2/agents/:key` creates a durable keyed agent (or updates the existing one) and can run its first prompt in the same request when you include `prompt` and `"wait": true`:
+Create a reusable **agent** with `POST /v3/agents`, open a keyed **session** with `POST /v3/sessions`, and send its first prompt to `POST /v3/sessions/:idOrKey/messages` (or `/runs`) with `"wait": true`:
 
 ```bash
-curl -sfS -X PUT "https://run.camelai.com/v2/agents/quickstart" \
+# 1. Create a reusable agent
+curl -sfS -X POST "https://run.camelai.com/v3/agents" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "instructions": "You are a concise assistant.",
-    "prompt": "Write a haiku about durable agents.",
+    "slug": "quickstart-helper",
+    "name": "Quickstart helper",
+    "instructions": "You are a concise assistant."
+  }' | jq '{id, slug, name}'
+
+# 2. Open a keyed session from that agent
+curl -sfS -X POST "https://run.camelai.com/v3/sessions" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "agent": "quickstart-helper",
+    "key": "quickstart"
+  }' | jq '{id, key, agent, agentId, state}'
+
+# 3. Send the first message and wait for the reply
+curl -sfS -X POST "https://run.camelai.com/v3/sessions/quickstart/messages" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prompt": "Write a haiku about durable sessions.",
     "wait": true
-  }' | jq '{id, key, model, status: .run.status, text: .run.text, error: .run.error}'
+  }' | jq '{id, sessionId, status, text, error}'
 ```
 
-The `-f` flag tells `curl` to exit non-zero on HTTP 4xx/5xx responses; inspect `.run.status` and `.run.error` in the JSON body (or see [Errors](/camelrun/errors) for error codes).
+If you omit `agent` on `POST /v3/sessions`, camelRun creates a separate **Untitled agent** automatically. The `-f` flag tells `curl` to exit non-zero on HTTP 4xx/5xx responses; inspect `.status` and `.error` in the JSON body (or see [Errors](/camelrun/errors) for error codes).
 
-Send a follow-up turn on the same agent and its saved conversation history:
+Send a follow-up turn on the same session and its saved conversation history (`/runs` accepts the same request body as `/messages`):
 
 ```bash
-curl -sfS -X POST "https://run.camelai.com/v2/agents/quickstart/runs" \
+curl -sfS -X POST "https://run.camelai.com/v3/sessions/quickstart/runs" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "prompt": "Now write one about versioned workspaces.",
     "idempotencyKey": "haiku-2",
     "wait": true
-  }' | jq '{id, status, text, usage, error}'
+  }' | jq '{id, sessionId, status, text, usage, error}'
 ```
 
 Stream events live over Server-Sent Events (SSE) for an async run (`wait: false`):
 
 ```bash
-RUN_ID=$(curl -sfS -X POST "https://run.camelai.com/v2/agents/quickstart/runs" \
+RUN_ID=$(curl -sfS -X POST "https://run.camelai.com/v3/sessions/quickstart/runs" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "Count to five slowly.", "wait": false}' | jq -r .id)
 
-curl -N "https://run.camelai.com/v2/agents/quickstart/events?after=0&runId=$RUN_ID" \
+curl -N "https://run.camelai.com/v3/sessions/quickstart/events?after=0&runId=$RUN_ID" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Accept: text/event-stream"
 ```
 
 ## 3. Connect from Claude Code, Codex, or any MCP client
 
-camelRun exposes a hosted tenant MCP server at `https://run.camelai.com/mcp` with OAuth sign-in (or `Authorization: Bearer $CAMELRUN_API_KEY`):
+camelRun exposes a hosted tenant MCP server at `https://run.camelai.com/v3/mcp` with OAuth sign-in (or `Authorization: Bearer $CAMELRUN_API_KEY`):
 
 ```bash
-claude mcp add --transport http camelrun https://run.camelai.com/mcp
+claude mcp add --transport http camelrun https://run.camelai.com/v3/mcp
 # Then run /mcp in Claude Code to sign in
 
-codex mcp add camelrun --url https://run.camelai.com/mcp && codex mcp login camelrun
+codex mcp add camelrun --url https://run.camelai.com/v3/mcp && codex mcp login camelrun
 ```
 
-Every individual agent is also its own MCP server at `https://run.camelai.com/v2/agents/:idOrKey/mcp`, exposing a `message` tool that accepts a tenant key, the agent's scoped token (`agt_tok_...`), or OAuth.
+Every individual session is also its own MCP server at `https://run.camelai.com/v2/agents/:idOrKey/mcp` (this endpoint is v2 for now; in v2 paths a session is called an agent), exposing a `message` tool that accepts a tenant key, the session's scoped token (`agt_tok_...`), or OAuth.
 
 ## 4. Choose a model
 
-When you omit `model` (or pass `camelrun/default`), camelRun runs the production default **`azure/gpt-6.1-terra`** (or **`azure/gpt-6-luna`** while spending the `$1.00` starter trial credit). List every model currently available to your account:
+When you omit `model` (or pass `camelrun/default`), camelRun runs the production default **`azure/gpt-6.1-terra`** (or **`azure/gpt-6-luna`** while spending the `$1.00` starter trial credit). `GET /v3/models` lists usable models for your account by default:
 
 ```bash
-curl -sfS "https://run.camelai.com/v2/models?available=true" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq -r '.[].id'
+curl -sfS "https://run.camelai.com/v3/models" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq -r '.models[].id'
 ```
 
-To use your own OpenAI, Anthropic, Gemini, OpenRouter, Azure, or custom provider key, store it once with `PUT /v2/providers/:provider`. See [Models and keys](/camelrun/models-and-keys).
+To use your own OpenAI, Anthropic, Gemini, OpenRouter, Azure, or custom provider key, store it once with `PUT /v2/providers/:provider` (this endpoint is v2 for now). See [Models and keys](/camelrun/models-and-keys).
 
 ## 5. Add local tools with the TypeScript SDK
 
-When you want an agent to call tools that run inside your own process (keeping your credentials and database access on your machine), install `@camelai/run` (zero runtime dependencies; runs on Node 22+, Bun, Deno, and Cloudflare Workers):
+When you want a session to call tools that run inside your own process (keeping your credentials and database access on your machine), install `@camelai/run` (zero runtime dependencies; runs on Node 22+, Bun, Deno, and Cloudflare Workers).
+
+The published TypeScript SDK (`@camelai/run` 2.0.1) calls the v2 API for now, where `client.agents.upsert` and `agent` handles operate on sessions and local tools connect over the v2 WebSocket endpoint.
 
 <Steps>
   <Step title="Install @camelai/run">
@@ -100,8 +121,8 @@ When you want an agent to call tools that run inside your own process (keeping y
     ```
   </Step>
 
-  <Step title="Create and run an agent with a local tool">
-    Save this as `quickstart.mts`. The weather tool returns sample data in a text content block so the agent can read it when it calls the tool directly or through code mode:
+  <Step title="Create and run a session with a local tool">
+    Save this as `quickstart.mts`. The weather tool returns sample data in a text content block so the session can read it when it calls the tool directly or through code mode:
 
     ```ts quickstart.mts
     import { CamelRun, CamelRunError, defineTool } from "@camelai/run";
@@ -179,16 +200,17 @@ When you want an agent to call tools that run inside your own process (keeping y
 
 ## What just happened
 
-- `PUT /v2/agents/quickstart` created a durable agent keyed by `"quickstart"` (or updated it if it already existed) and returned its `id` (`agt_...`), `key`, and scoped `agentToken` (`agt_tok_...`).
-- When a tool has an `execute` function in `@camelai/run`, the SDK opens a hibernatable WebSocket to `/v2/agents/:idOrKey/ws`, registers the tool, runs `execute` locally when the model invokes it, and sends the result back.
+- `POST /v3/agents` created a reusable agent, `POST /v3/sessions` opened a durable session keyed by `"quickstart"` (returning its `id` `agt_...`, `key`, and scoped `sessionToken` `agt_tok_...`), and `POST /v3/sessions/quickstart/messages` started the first run.
+- In the TypeScript SDK example, `client.agents.upsert("quickstart", ...)` called `PUT /v2/agents/quickstart`, updating the same `"quickstart"` session (returned with `agentToken` in v2).
+- When a tool has an `execute` function in `@camelai/run`, the SDK opens a hibernatable WebSocket to `/v2/agents/:idOrKey/ws` (a v2 endpoint), registers the tool, runs `execute` locally when the model invokes it, and sends the result back.
 - `agent.run()` submits the prompt with `wait: true` and returns a `RunRecord` containing `status`, `text`, `output`, `inputs`, `toolCalls`, `filesChanged`, `usage`, and `error`. If `status === "failed"`, `agent.run()` throws a `CamelRunError` unless you pass `{ throwOnError: false }`.
-- `client.close()` closes the local WebSocket while the agent stays stored in camelRun at `$0` while idle.
+- `client.close()` closes the local WebSocket while the session stays stored in camelRun at `$0` while idle.
 
 ## Next steps
 
 <CardGroup cols={2}>
   <Card title="Concepts" icon="book" href="/camelrun/concepts">
-    Learn about keyed agents, queue modes, steering, compaction, forking, and dreaming.
+    Learn about agents, keyed sessions, queue modes, steering, compaction, forking, and dreaming.
   </Card>
   <Card title="Files and camelFS" icon="folder-git-2" href="/camelrun/files">
     Attach Git-backed repositories, read and write files, and run bash in Linux containers.

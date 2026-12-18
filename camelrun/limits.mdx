@@ -1,40 +1,55 @@
 ---
-title: 'camelRun v2 limits and quotas'
+title: 'camelRun limits and quotas'
 sidebarTitle: 'Limits'
-description: 'Concurrency, rate limits, run step caps, CamelFS file and attachment budgets, SVG rendering caps, and voice call limits in camelRun v2.'
+description: 'Concurrency, rate limits, run step caps, v3 pagination windows, CamelFS and attachment budgets, SVG rendering caps, and voice call limits in camelRun.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/limits.md)
 
-These limits are enforced by the camelRun v2 Worker and CamelFS runtime.
+These limits apply across the camelRun API and CamelFS runtime. Endpoints marked `(v2)` remain on v2 for now; in v2 paths a session is called an agent.
 
-## Tenant concurrency and rate limits
+## Team concurrency and rate limits
 
-Default limits provisioned on a new tenant (`POST /v2/tenants`, configurable per tenant by operators):
+Default limits provisioned on a new tenant (`POST /v2/tenants`, v2 admin endpoint; configurable per tenant by operators). Check live values with `GET /v3/limits`, `GET /v3/me`, and `GET /v3/billing`:
 
 | Limit | Default | Notes |
 | --- | --- | --- |
-| Concurrent busy agents (`concurrencyLimit`) | `25` | Checked via `GET /v2/me` (`busyAgents.limit`) and `GET /v2/billing` |
-| Request rate limit (`rateLimitRpm`) | `600` req/min | Token-bucket per tenant (`429 rate_limited`) |
-| Monthly spend cap (`monthlyCapUsd`) | `$1,000` | Returned by `GET /v2/billing` |
+| Concurrent busy sessions (`concurrencyLimit`) | `25` | Checked via `GET /v3/limits` (`concurrentSessions`), `GET /v3/me` (`busySessions.limit`), and `GET /v3/billing` (`busySessions`, `concurrentSessions`) |
+| Request rate limit (`rateLimitRpm`) | `600` req/min | Token-bucket per team (`429 rate_limited`), returned by `GET /v3/limits` |
+| Monthly spend cap (`monthlyCapUsd`) | `$1,000` | Returned by `GET /v3/billing` |
 
-## Agent runs, tools, and workflows
+## Session runs, steps, and workflows
 
 | Limit | Value |
 | --- | --- |
-| Agent run `maxSteps` | Default `25`, clamped to `1..100` |
-| Stateless run (`POST /v2/runs`) `maxSteps` | Default `10`, clamped to `1..25` |
+| Session run `maxSteps` | Default `25`, clamped to `1..100` |
+| Stateless run (`POST /v3/runs`) `maxSteps` | Default `10`, clamped to `1..25` |
 | `actor` length | `1..200` characters |
 | `keyScope` length | `1..100` characters |
-| Local WebSocket tool timeout | `30` seconds per tool call |
-| Workflow QuickJS timeout | `120` seconds (1,000,000 interrupt ticks) |
-| Workflow `wf.sleep(ms)` | Clamped to `0..10,000` ms (`2,000` ms max per invocation) |
+| Approval summary (`tools[].approvalSummary` or signed MCP summary) | `500` UTF-16 code units, single line |
+| Indexed run `title` | Up to `120` Unicode code points |
+| Local WebSocket tool timeout (`/v2/agents/:idOrKey/ws`, v2) | `30` seconds per tool step |
+| Workflow execution timeout (`POST /v2/agents/:idOrKey/workflows`, v2) | `120` seconds (1,000,000 interrupt ticks) |
+| Workflow `wf.sleep(ms)` (v2) | Clamped to `0..10,000` ms (`2,000` ms max per invocation) |
 | MCP `requestState` size | `64` KiB |
 | Runtime tool identity JWT TTL | `2` minutes |
-| Usage history query (`GET /v2/usage?days=`) | `1..365` days (default `30`) |
-| History import chunk (`PUT /v2/agents/:idOrKey/history/import/chunk`) | `1` MiB per request |
+| Usage history query (`GET /v3/usage?days=`) | `1..365` days (default `30`) |
+| v1 history import chunk (`PUT /v2/agents/:idOrKey/history/import/chunk`, v2) | `1` MiB per request |
 
-## CamelFS repositories and run attachments
+## v3 pagination, streaming, and retention windows
+
+| Limit | Value |
+| --- | --- |
+| `GET /v3/sessions` `limit` | Default `50`, max `200` |
+| `GET /v3/models` `limit` | Default `30`, max `100` |
+| `GET /v3/sessions/{session}/runs` window | Open runs plus up to `64` settled runs (page `GET /v3/runs` for older indexed runs) |
+| `GET /v3/slots/history` buckets | Up to `288` buckets per page; up to `30` days retention (trimmed after `50,000` closed intervals and limit changes) |
+| `GET /v3/issues` window | Last `7` days of errors |
+| SSE stream lease (`GET /v3/sessions/{session}/events`) | `4` minutes (heartbeat comment every `10` seconds) |
+
+## CamelFS repositories (v2) and run attachments
+
+CamelFS repository endpoints under `/v2/repos` are v2 for now.
 
 | Limit | Value |
 | --- | --- |
@@ -43,9 +58,11 @@ Default limits provisioned on a new tenant (`POST /v2/tenants`, configurable per
 | Attachments (`files`) per run | `20` files |
 | Native model image size (before resize) | `3.75` MiB (`5` MiB hard cap, `8,000` px max side) |
 | Automatic resize for oversized image attachments | Scales down images up to `32` MiB to fit `1,568` px max side (`image/jpeg`) |
-| Images per model request | `40` images (`90` for Anthropic), up to `20` MiB combined base64 (newest first; older images stay readable via `read_file` / `view_image`) |
+| Images per model step | `40` images (`90` for Anthropic), up to `20` MiB combined base64 (newest first; older images stay readable via `read_file` / `view_image`) |
 
-## SVG rendering (`POST /v2/images/render`) and image moderation
+## SVG rendering and image moderation (v2)
+
+Image rendering (`POST /v2/images/render`) and image moderation (`POST /v2/moderations/images`) are v2 for now.
 
 | Limit | Value |
 | --- | --- |
@@ -58,11 +75,13 @@ Default limits provisioned on a new tenant (`POST /v2/tenants`, configurable per
 | `<textbox>` text measurements | `400` per render |
 | Image moderation (`POST /v2/moderations/images`) | `5` MiB (`image/jpeg` or `image/png`) |
 
-## Voice calls and voice search
+## Voice calls and voice search (v2)
+
+Voice endpoints (`/v2/voice/*` and `GET /v2/voices/search`) are v2 for now.
 
 | Limit | Value |
 | --- | --- |
-| Active voice calls per tenant | `50` (configurable via `AGENT_VOICE_SESSIONS_PER_TENANT`) |
+| Active voice calls per team | `50` (configurable via `AGENT_VOICE_SESSIONS_PER_TENANT`) |
 | Voice call `maxMinutes` | Default `240`, allowed `1..720` |
 | Voice call `instructions` | `8,000` characters |
 | Voice call `sdp` offer | `64` KiB |

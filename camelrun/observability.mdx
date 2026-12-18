@@ -1,18 +1,30 @@
 ---
-title: 'Usage, billing, and observability in camelRun v2'
+title: 'Usage, billing, and observability in camelRun'
 sidebarTitle: 'Usage and observability'
-description: 'Monitor tenant balance, daily model and VM usage, active runs, history, events, and webhooks in camelRun v2.'
+description: 'Monitor team balance, usage, runs, people, goals, slot history, issues, analytics SQL, session events, and webhooks in camelRun.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/observability.md)
 
-camelRun v2 exposes tenant-level usage and billing endpoints, per-agent runtime state and history endpoints, live SSE/WebSocket event streams, and signed webhooks for monitoring your agents in production.
+camelRun exposes v3 endpoints for team usage, billing, limits, indexed runs, people, goals, customer events, slot history, grouped issues, analytics SQL, per-session state, live SSE streams, and signed webhooks. Every v3 read endpoint on this page is also available as a tool on the hosted MCP server at `https://run.camelai.com/v3/mcp`.
 
-## Tenant health, concurrency, and balance
+Every successful v3 GET and analytics SQL response includes three read-metadata fields alongside its result: `scope` (the active filters and time range), `coverage` (data source and whether results were sampled or truncated), and `nextCursor` (`string` or `null`). Pass `nextCursor` back as `cursor` with the same filters to paginate. Team-level reads require a tenant API key (`cr_live_...`); session tokens cannot query team data.
 
-### `GET /v2/me`
+## Team health, concurrency, and balance
 
-Returns your tenant profile, remaining balance, tier, and current busy-agent concurrency:
+### `GET /v3/me` and `GET /v3/limits`
+
+`GET /v3/me` (MCP: `get_me`) returns your `tenantId`, team profile and balance details, and current `busySessions` (`active`, `limit`, and `queued`). `GET /v3/limits` (MCP: `get_limits`) returns your `tier`, `rateLimitRpm`, and `concurrentSessions` (`busy`, `queued`, and nullable `limit`).
+
+```bash
+curl -s "https://run.camelai.com/v3/me" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+curl -s "https://run.camelai.com/v3/limits" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+The TypeScript SDK (`@camelai/run`) calls `/v2/me` for now, where `busySessions` is named `busyAgents`:
 
 ```ts
 const me = await client.me();
@@ -26,34 +38,106 @@ const me = await client.me();
 // }
 ```
 
-### `GET /v2/billing`
+### `GET /v3/billing`
 
-Returns `balanceUsd`, `infraCreditUsd` (remaining BYOK runtime credit), `monthlyCapUsd`, `busyAgents`, and the last 90 daily `(day, model)` usage rows including `runsCount`, `inputTokens`, `outputTokens`, `vmMs`, `agentMs`, and `costUsd`.
+`GET /v3/billing` (MCP: `get_billing`) returns your balance, `busySessions` (`busy`, `limit`, `queued`), `concurrentSessions`, `recent` ledger entries, and `usage` rows (with active run time reported as `activeMs`). Pass `?detail=false` for a compact balance response, or paginate with `limit` and `cursor`.
 
-### `GET /v2/usage?days=30`
+### `GET /v3/usage`
 
-Returns daily usage rows for the last 1 to 365 days (`{ days: [{ day, model, kind, cost, platformCost, responses, input, output }] }`):
+`GET /v3/usage` (MCP: `get_usage`) returns daily usage rows (`days`) or groups costs, responses, tokens, timings, and models by session (`by=session`, returning `sessions` and `otherSessions`). Pass `days` for the time window, `session` (a session ID) for a single-session query, and `limit` to cap rows:
 
 ```bash
-curl -s "https://run.camelai.com/v2/usage?days=7" \
+# Daily usage for the last 7 days
+curl -s "https://run.camelai.com/v3/usage?days=7" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+# Usage grouped by session
+curl -s "https://run.camelai.com/v3/usage?days=7&by=session" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 ```
 
-## Per-agent inspection
+## Runs, summaries, and steps
 
-| Endpoint | What it returns |
-| --- | --- |
-| `GET /v2/agents` | All agents in the tenant |
-| `GET /v2/agents/:idOrKey` | Full `AgentConfig` plus `status` (`"running" \| "idle"`), `activeRunId`, `messageCount`, and `lastRun` |
-| `GET /v2/agents/:idOrKey/runs` | `{ cursor, activeRunId, runs }` covering all open runs (`queued`, `running`, `input_required`) and the 64 most recent completed/failed/cancelled runs |
-| `GET /v2/agents/:idOrKey/runs/:runId` | Full `RunRecord` including `toolCalls`, `filesChanged`, `usage`, `inputs`, and `error` (add `?by=idempotency-key` to look up by `idempotencyKey`) |
-| `GET /v2/agents/:idOrKey/history` | Paginated message log (`after` / `before=latest` / `limit`), latest `compaction`, and `nextAfter` / `nextBefore` cursors |
-| `GET /v2/agents/:idOrKey/events` | Ordered event log (`after`, `runId`, or `after=latest`) as JSON or live SSE (`Accept: text/event-stream`) |
-| `GET /v2/agents/:idOrKey/inputs` | Runs with pending human approvals, questions, or MCP elicitations |
+Query indexed runs across your entire team without knowing the session key first:
+
+| Endpoint | MCP tool | What it returns |
+| --- | --- | --- |
+| `GET /v3/runs` | `list_runs` | Indexed runs (`id`, `runId`, `title`, `sessionId`, `sessionKey`, `agent`, `agentId`, `agentName`, `status`, `activeMs`, `handedOff`, `handoff`, `personId`, `userId`). Filter by `session` (ID or key), `agent` (recorded slug, including earlier agents with that slug), `agentId` (exact `agent_` ID), `status`, `personId`, `personFirstSeenSince`, `personFirstSeenUntil`, `actor`, `userId`, `model`, `tool`, `goal`, `goalHit`, `handedOff`, `errorCode`, `errorLayer`, `errorCategory`, `configHash`, `since`, `until`, `limit`, and `cursor`. |
+| `GET /v3/runs/summary` | `summarize_runs` | Grouped totals across indexed runs. Accepts the same filters as `GET /v3/runs` plus `days` and `groupBy` (for example `groupBy=session` or `groupBy=personId`). |
+| `GET /v3/runs/{runId}` | `get_run` | Open any run by ID (includes responses by default; pass `include=responses\|children\|replayPoints` and `responseOffset` to page). Reports `usage.activeMs` and, with `?include=responses`, `totals.activeTimeUsd`. If the session or run was deleted, tenant readers get the indexed row with `indexedOnly: true` (`404 run_not_found` before indexing). |
+| `GET /v3/runs/{runId}/calls` | `list_calls` | Model and tool steps for a run (`calls` array with `kind: "model"` or `"tool"`). Pass `nextResponseOffset` as `responseOffset` for additional model receipts. |
+
+```bash
+# Summarize failed runs by session over the last 7 days
+curl -s "https://run.camelai.com/v3/runs/summary?days=7&status=failed&groupBy=session" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+## People, goals, and customer events
+
+| Endpoint | MCP tool | What it returns |
+| --- | --- | --- |
+| `GET /v3/people` | `list_people` | People indexed from run actors (`id`, `aliases`, `firstSeen`, `lastSeen`, `converted`, `runsCount`, `failedRunsCount`, `goalHitsCount`). Filter with `seen=first\|last` (default `last`) alongside `since`/`until`, or directly with `firstSeenSince`, `firstSeenUntil`, `lastSeenSince`, `lastSeenUntil`, `goal`, `goalHit`, `limit`, and `cursor`. |
+| `GET /v3/people/{personId}` | `get_person` | Read one person by ID or alias. |
+| `GET /v3/goals` | `list_goals` | List goals (`slug`, `name`, `session`, `enabled`, `matcher`). Filter by `session` and `enabled`. |
+| `GET /v3/goals/{slug}` | `get_goal` | Read one goal and its matcher. |
+| `GET /v3/events` | `list_customer_events` | List customer events (`name`, `personId`, `session`, `properties`). Filter by `name`, `actor`, `personId`, `session`, `runId`, `since`, `until`, `limit`, and `cursor`. |
+
+## Slot history and admission events
+
+Use `GET /v3/slots/history` (MCP: `get_slot_history`) to chart peak busy slots, queued runs waiting for admission, and time spent at your concurrency limit. It requires a full-access tenant key or an OAuth token with the `agents` grant.
+
+```bash
+curl -s "https://run.camelai.com/v3/slots/history?since=24h&bucketMs=300000&groupBy=agent" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+- **Time range and buckets:** Defaults to the last 24 hours in hourly buckets (`bucketMs=3600000`). Pass epoch milliseconds, ISO 8601 timestamps, or relative bounds such as `30m`, `6h`, or `7d` in `since` and `until` (inclusive). Request at most 288 buckets per query. History covers up to 30 days (check `coverage.availableSince` and `coverage.untilExclusive` for the retained window).
+- **Grouping and filtering:** Use `groupBy=tenant` (default) for team totals or `groupBy=agent` for one series per agent. Filter with `agent` (agent ID, current slug, or `unassigned`; implies `groupBy=agent` and returns `400 invalid_request` if combined with `groupBy=tenant`, or `404 agent_not_found` for an unknown slug).
+- **Bucket fields:** Each item in `buckets` contains `start`, `end`, `agentId`, `peakAt`, `running`, `queued`, `queuedByCause` (`{ concurrency, rate_limit }`), `limit`, `limitScope` (`"tenant"`), `atLimitMs`, and `transitions`.
+
+For individual admission events, query `GET /v3/admission-events` (MCP: `list_admission_events`; filter by `since`, `until`, `kind` such as `session_busy`, `session`, `origin`, `actor`, `errorCode`) and `GET /v3/admission-events/summary` (MCP: `summarize_admission`; `groupBy=kind|session|day`).
+
+## Issues (grouped errors)
+
+`GET /v3/issues` (MCP: `list_issues`) groups the last seven days of errors by key, layer, category, and tool. Filter by `state` (`open`, `resolved`, `ignored`, `regressed`), `agent` (recorded slug or exact agent ID), `session` (ID), `personId`, `actor`, `layer`, `category`, `model`, `tool`, `recovered` (`true`, `false`, `all`), `since`, `until`, `limit`, `offset`, and `cursor`.
+
+- Read full aggregate counts and state transition `history` with `GET /v3/issues/{id}` (MCP: `get_issue`).
+- Resolve, ignore, or reopen an issue with `PATCH /v3/issues/{id}` (MCP: `update_issue`) and `{"state": "resolved"}`, `{"state": "ignored"}`, or `{"state": "open"}`. Requires a tenant key or an OAuth grant with write access. Reads mark a resolved issue `regressed` when a new matching error occurs strictly after resolution.
+
+## Analytics SQL (`POST /v3/analytics/sql`)
+
+Run read-only SQL queries over retained analytics tables (`runs`, `calls`, `errors`, `admission_events`, `outcomes`, and `events`) via `POST /v3/analytics/sql` (MCP: `query_sql`). Queries default to `schemaVersion: "v3"` (pass `"schemaVersion": "v2"` if you need the v2 column names).
+
+In the v3 SQL schema, `runs` uses `session_id`, `agent` (the recorded agent slug), and `session_ms`, along with `run_id`, `ts`, `title` (nullable text), and `handoff` (nullable boolean).
+
+```bash
+curl -s -X POST "https://run.camelai.com/v3/analytics/sql" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sql": "SELECT session_id, run_id, agent, session_ms, title, handoff FROM runs LIMIT 10"
+  }'
+```
+
+The response returns `rows`, `columns`, `count`, `cut`, and `truncated` alongside read metadata (`scope`, `coverage`, `nextCursor`).
+
+## Per-session inspection
+
+| Endpoint | MCP tool | What it returns |
+| --- | --- | --- |
+| `GET /v3/sessions` | `list_sessions` | Filter sessions by `agent` (ID, slug, or `unassigned`), `state` (`active`, `waiting`, `queued`, `idle`, `deleting`), `channel`, `personId`/`person`/`email`, `prefix`, `modelDiffers`, `includeSystem`, `order` (`recent` or `id`), `limit` (up to 200), and `cursor` |
+| `GET /v3/sessions/{session}` | `get_session` | Session settings, live `state`, runtime `status` (`"running" \| "idle"`), `agent`, `agentId`, `agentName`, `effectiveModel`, `failedRuns24h`, and `lastRun` |
+| `GET /v3/sessions/{session}/runs` | `list_session_runs` | Open runs (`queued`, `running`, `input_required`) and up to 64 recent settled runs (page through `GET /v3/runs` for older indexed runs) |
+| `GET /v3/sessions/{session}/runs/{runId}` | `get_session_run` | Run record including `toolCalls`, `usage` (`activeMs`), `inputs`, and optional `?include=responses\|children\|replayPoints` (add `?by=idempotency-key` to look up by `idempotencyKey`) |
+| `GET /v3/sessions/{session}/runs/{runId}/calls` | `list_session_calls` | Model and tool steps for the run (`calls` array paged by `responseOffset`) |
+| `GET /v3/sessions/{session}/history` | `get_history` | Paginated message log (`before`, `after`, `limit`) |
+| `GET /v3/sessions/{session}/events` | `list_events` | Ordered JSON event pages (`after`, `runId`, or `after=latest` to read `nextAfter`) or live SSE (`Accept: text/event-stream`, optional `follow=1`, resume with `after` or `Last-Event-ID`; SSE does not accept `after=latest`) |
+| `GET /v3/sessions/{session}/inputs` | `list_inputs` | Runs with pending human approvals, questions, or MCP elicitations |
 
 ## Audit trail for workspace changes
 
-Because every file edit and bash command produces a CamelFS commit, you can inspect the complete audit log of an agent's workspace at any time:
+Because every file edit and bash command produces a CamelFS commit, you can inspect the complete audit log of a session's workspace at any time. Repository history stays on the v2 API for now:
 
 ```bash
 curl -s "https://run.camelai.com/v2/repos/$REPO_ID/history?limit=20" \
@@ -64,4 +148,4 @@ Each commit includes `commit`, `tree`, `parents`, `author`, `message`, and `crea
 
 ## Event webhooks
 
-Subscribe an endpoint at `POST /v2/webhooks` to receive `run.completed`, `run.failed`, `run.cancelled`, `run.input_required`, `agent.dream_completed`, `voice.*`, and `usage.recorded` events for your own metrics, alerting, and cost attribution pipelines. See [Webhooks](/camelrun/webhooks).
+Subscribe an endpoint at `POST /v3/webhooks` to receive `run.completed`, `run.failed`, `run.cancelled`, `run.input_required`, `agent.dream_completed`, `voice.*`, and `usage.recorded` events for your own metrics, alerting, and cost attribution pipelines. See [Webhooks](/camelrun/webhooks).

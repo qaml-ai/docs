@@ -1,21 +1,25 @@
 ---
-title: 'Voice calls and realtime voice sessions in camelRun v2'
+title: 'Voice calls and realtime voice sessions (camelRun v2 API)'
 sidebarTitle: 'Voice calls and sessions'
-description: 'Run realtime OpenAI and ElevenLabs voice calls (/v2/voice/calls) and agent voice sessions (/v2/voice/sessions) bridged to camelRun v2 agents.'
+description: 'Run realtime OpenAI and ElevenLabs voice calls (/v2/voice/calls) and realtime voice sessions (/v2/voice/sessions) bridged to camelRun sessions.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/voice-calls.md)
 
-camelRun v2 provides two realtime voice interfaces backed by **OpenAI Realtime** and **ElevenLabs**:
+camelRun provides two realtime voice interfaces on the v2 API, backed by **OpenAI Realtime** and **ElevenLabs**:
 
-1. **Managed voice calls (`/v2/voice/calls`)**: Durable call lifecycle (`VoiceCallDO`) with WebRTC SDP negotiation (OpenAI) or signed conversation URLs (ElevenLabs), speaker mapping, transcript ingestion, automatic metering, and voice webhooks.
-2. **Agent voice sessions (`/v2/voice/sessions`)**: Lightweight realtime session broker hosted directly on `AgentDO` with an HTTP and WebSocket tool bridge back to the agent's tools.
+1. **Managed voice calls (`/v2/voice/calls`)**: Durable call lifecycle with WebRTC SDP negotiation (OpenAI) or signed conversation URLs (ElevenLabs), speaker mapping, transcript ingestion, automatic metering, and voice webhooks.
+2. **Realtime voice sessions (`/v2/voice/sessions`)**: Lightweight realtime session broker tied to a camelRun session, with an HTTP and WebSocket tool bridge back to that session's tools.
+
+<Note>
+Voice endpoints stay on the v2 API for now, and the TypeScript SDK (`@camelai/run`) calls these v2 routes. In v2 paths and request fields, a camelRun session is called an `agent` (for example `agent`, `agentId`, and `agentIdOrKey`).
+</Note>
 
 ## Managed voice calls (`/v2/voice/calls`)
 
 ### Start a voice call (`POST /v2/voice/calls`)
 
-Create a call linked to an existing agent (`agt_...`):
+Create a call linked to an existing session (`agt_...`). This endpoint is v2 for now, so the session ID is passed in the `agent` field:
 
 ```bash
 curl -s -X POST "https://run.camelai.com/v2/voice/calls" \
@@ -37,9 +41,9 @@ Request fields:
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `agent` | `string` | Yes | Agent ID (`agt_...`) |
+| `agent` | `string` | Yes | Session ID (`agt_...`) |
 | `provider` | `"openai" \| "elevenlabs"` | Yes | Realtime voice provider |
-| `subject` | `string` | Yes | Caller or end-user identifier (1 to 200 chars) |
+| `subject` | `string` | Yes | Caller or person identifier (1 to 200 chars) |
 | `sdp` | `string` | OpenAI only | WebRTC SDP offer (up to 64 KiB) |
 | `model` | `string` | No | Provider realtime model override |
 | `voice` | `string` | No | Voice ID or name (defaults to `alloy` for OpenAI) |
@@ -73,14 +77,14 @@ Voice calls emit signed webhooks (`voice.session.started`, `voice.utterance`, `v
 
 ### ElevenLabs provider callbacks
 
-camelRun exposes signed callback routes used by ElevenLabs agents:
+camelRun exposes signed callback routes used by ElevenLabs voice agents:
 
 - `POST /v2/voice/providers/elevenlabs/post-call` (verifies `ElevenLabs-Signature`)
 - `POST /v2/voice/providers/elevenlabs/tools/:tool` (`ask_agent` or `stay_silent`, authenticated with `X-Voice-Tool-Secret`)
 
-## Agent voice sessions (`/v2/voice/sessions`)
+## Realtime voice sessions (`/v2/voice/sessions`)
 
-For direct browser or app clients that want an ephemeral provider credential and a tool bridge into an agent's configured tools, use `/v2/voice/sessions`:
+For direct browser or app clients that want an ephemeral provider credential and a tool bridge into a session's configured tools, use `/v2/voice/sessions`. This endpoint is v2 for now, and the TypeScript SDK calls it on v2 (`agentIdOrKey` identifies a camelRun session):
 
 ```ts
 const session = await client.voice.createSession({
@@ -101,9 +105,9 @@ Voice session routes:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /v2/voice/sessions` | Create a 15-minute realtime session for `{ agentIdOrKey, provider?, voice?, instructions? }` |
-| `GET /v2/voice/sessions/:id` | Inspect an active voice session |
-| `POST /v2/voice/sessions/:id/tool` | Invoke one of the agent's tools (`{ name, args?, callId? }`) |
+| `POST /v2/voice/sessions` | Create a 15-minute realtime voice session for `{ agentIdOrKey, provider?, voice?, instructions? }` (`agentIdOrKey` is the camelRun session ID or key) |
+| `GET /v2/voice/sessions/:id` | Inspect an active realtime voice session |
+| `POST /v2/voice/sessions/:id/tool` | Invoke one of the session's tools (`{ name, args?, callId? }`) |
 | `GET /v2/voice/sessions/:id/ws` | WebSocket tool bridge (accepts `Authorization: Bearer ...` or `?token=...`; send `{ type: "tool_call", callId, name, args }`, receive `{ type: "tool_result", ... }`) |
 
 ## Limits

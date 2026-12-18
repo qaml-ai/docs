@@ -1,16 +1,18 @@
 ---
-title: 'Deterministic replay workflows in camelRun v2'
+title: 'Deterministic replay workflows in camelRun (v2 API)'
 sidebarTitle: 'Workflows'
-description: 'Run replay-cached JavaScript workflows on a camelRun v2 agent via POST /v2/agents/:idOrKey/workflows or the workflows built-in.'
+description: 'Run replay-cached JavaScript workflows on a camelRun session via POST /v2/agents/:idOrKey/workflows or the workflows built-in.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/workflows.md)
 
-camelRun v2 workflows execute sandboxed JavaScript inside QuickJS with **step-level replay caching** persisted in the agent's Durable Object SQLite storage. If a workflow fails halfway through and you re-run it with the same `idempotencyKey`, already completed steps return their cached results immediately instead of repeating model calls, shell commands, or tool invocations.
+camelRun workflows execute sandboxed JavaScript inside QuickJS with **step-level replay caching** persisted with the session. If a workflow fails halfway through and you re-run it with the same `idempotencyKey`, already completed steps return their cached results immediately instead of repeating model steps, shell commands, or tool executions.
+
+This endpoint is v2 for now: in `/v2/agents/:idOrKey/workflows` and the TypeScript SDK (`@camelai/run` 2.x), a session is called an agent.
 
 ## Run a workflow from the SDK or API
 
-Call `POST /v2/agents/:idOrKey/workflows` (or `agent.runWorkflow(code, { idempotencyKey })`):
+Call `POST /v2/agents/:idOrKey/workflows` (or `agent.runWorkflow(code, { idempotencyKey })` in the v2 SDK):
 
 ```ts
 const workflow = await agent.runWorkflow(
@@ -53,9 +55,9 @@ curl -s -X POST "https://run.camelai.com/v2/agents/eng-agent/workflows" \
 
 Completed workflows return HTTP `200`; failed workflows return HTTP `422` with `status: "failed"` and `error: { code: "workflow_failed", message }`.
 
-## Letting an agent run workflows itself
+## Letting a session run workflows itself
 
-Enable `"workflows"` in `builtins` so the model gets the `workflow_run({ code, idempotencyKey? })` tool and can write and execute multi-step replayable scripts on its own:
+Enable `"workflows"` in `builtins` on an agent or session so the model gets the `workflow_run({ code, idempotencyKey? })` tool and can write and execute multi-step replayable scripts on its own:
 
 ```ts
 const agent = await client.agents.upsert("release-manager", {
@@ -66,14 +68,14 @@ const agent = await client.agents.upsert("release-manager", {
 
 ## The `wf` runtime API
 
-Inside workflow code, the global `wf` object provides seven replay-cached primitives:
+Inside workflow code, the global `wf` object provides seven replay-cached primitives (built-in method names such as `wf.agent` keep their existing names and operate on the current session):
 
 | Method | Description |
 | --- | --- |
-| `await wf.agent(prompt, opts?)` | Runs a prompt on the agent (supports `opts.outputSchema`) and returns `run.output ?? run.text`. Cached by step index and arguments. |
-| `await wf.bash(command, opts?)` | Runs the `bash` tool inside the agent's Linux container and returns its result. |
-| `await wf.commit(message?)` | Calls `repo_checkpoint` to create a named checkpoint ref on the agent's repository. |
-| `await wf.tool(name, args?)` | Invokes any tool configured on the agent (built-in, local WebSocket, webhook, or MCP) by name. |
+| `await wf.agent(prompt, opts?)` | Runs a prompt on the session (supports `opts.outputSchema`) and returns `run.output ?? run.text`. Cached by step index and arguments. |
+| `await wf.bash(command, opts?)` | Runs the `bash` tool inside the session's Linux container and returns its result. |
+| `await wf.commit(message?)` | Calls `repo_checkpoint` to create a named checkpoint ref on the session's repository. |
+| `await wf.tool(name, args?)` | Invokes any tool configured on the session (built-in, local WebSocket, webhook, or MCP) by name. |
 | `await wf.step(name, async () => ...)` | Memoizes any custom async JavaScript block under `name` so replays skip recomputation. |
 | `await wf.parallel(tasks)` | Runs an array of tasks concurrently via `Promise.all`. Each element can be a function `(idx) => Promise`, a prompt string (runs `wf.agent(str)`), or `{ prompt, ...opts }`. |
 | `await wf.sleep(ms)` | Sleeps inside the workflow (clamped to at most 10,000 ms, capped at 2,000 ms per invocation) and caches completion. |

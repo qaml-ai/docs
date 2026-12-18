@@ -1,20 +1,20 @@
 ---
-title: 'Schedules and dreaming (memory consolidation) in camelRun v2'
+title: 'Schedules and dreaming (memory consolidation) in camelRun'
 sidebarTitle: 'Schedules and dreaming'
-description: 'Wake camelRun v2 agents on intervals or cron expressions, and consolidate long-term memory into /workspace/MEMORY.md with dreaming.'
+description: 'Wake camelRun sessions on intervals or cron schedules, and consolidate memory into /workspace/MEMORY.md with dreaming.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/schedules.md)
 
-camelRun v2 agents can wake themselves up on recurring schedules and run idle memory consolidation ("dreaming") via Durable Object alarms.
+camelRun sessions can wake themselves up on recurring schedules and run idle memory consolidation ("dreaming").
 
 ## Schedules
 
-Every agent can hold one or more schedules stored in its Durable Object SQLite state. When a schedule fires, camelRun starts a normal run on the agent with the schedule's `prompt`, so each wake-up sees the agent's full history and repository.
+Every session can hold one or more schedules. When a schedule fires, camelRun starts a normal run on the session with the schedule's `prompt`, so each wake-up sees the session's full history and repository.
 
 ### Create a schedule
 
-Provide `prompt` plus either `intervalSeconds` or `cronExpr` (the alias `cron` is also accepted):
+On v3, provide `prompt` plus either `intervalSeconds` or `cron`, with optional `timeZone` and `enabled`. The TypeScript SDK (`@camelai/run` 2.x) below calls v2 endpoints, where a session is called an `agent` in code and `cronExpr` is accepted:
 
 ```ts
 // Run every hour
@@ -32,9 +32,11 @@ const daily = await agent.schedules.create({
 
 ### Over REST
 
+Use `/v3/sessions/{session}/schedules` (or the hosted `/v3/mcp` tools `create_schedule`, `list_schedules`, and `delete_schedule`):
+
 ```bash
 # Create a schedule (requires tenant API key)
-curl -s -X POST "https://run.camelai.com/v2/agents/ops-agent/schedules" \
+curl -s -X POST "https://run.camelai.com/v3/sessions/ops-session/schedules" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -42,12 +44,22 @@ curl -s -X POST "https://run.camelai.com/v2/agents/ops-agent/schedules" \
     "prompt": "Check error rates and update status.md."
   }'
 
+# Create a cron schedule with an explicit time zone
+curl -s -X POST "https://run.camelai.com/v3/sessions/ops-session/schedules" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "cron": "0 9 * * 1-5",
+    "timeZone": "UTC",
+    "prompt": "Prepare the morning triage digest."
+  }'
+
 # List schedules
-curl -s "https://run.camelai.com/v2/agents/ops-agent/schedules" \
+curl -s "https://run.camelai.com/v3/sessions/ops-session/schedules" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 
 # Delete a schedule (requires tenant API key)
-curl -s -X DELETE "https://run.camelai.com/v2/agents/ops-agent/schedules/$SCHEDULE_ID" \
+curl -s -X DELETE "https://run.camelai.com/v3/sessions/ops-session/schedules/$SCHEDULE_ID" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 ```
 
@@ -64,19 +76,19 @@ Each schedule record returns:
 }
 ```
 
-Creating and deleting schedules requires a tenant API key (`cr_live_...`). Listing schedules works with either a tenant API key or the agent's scoped token.
+Creating and deleting schedules requires a tenant API key (`cr_live_...`). Listing schedules works with either a tenant API key or the session's scoped token (`agt_tok_...`), and includes v3 read metadata (`scope`, `coverage`, `nextCursor`).
 
 <Note>
-Scheduled runs wake up without an attached local WebSocket process. If a scheduled agent calls custom tools, configure them as HTTP webhook tools or remote MCP servers rather than local WebSocket tools.
+Scheduled runs wake up without an attached local WebSocket process. If a scheduled session calls custom tools, configure them as HTTP webhook tools or remote MCP servers rather than local WebSocket tools.
 </Note>
 
 ## Dreaming (memory consolidation)
 
-Dreaming lets an agent synthesize recent conversation history into a durable `/workspace/MEMORY.md` file in its CamelFS repository while idle.
+Dreaming lets a session synthesize recent conversation history into a durable `/workspace/MEMORY.md` file in its CamelFS repository while idle.
 
 ### Automatic dreaming
 
-Enable dreaming when upserting an agent:
+Enable dreaming when creating an agent or session (in the v2 TypeScript SDK below, `client.agents.upsert` creates or updates a session):
 
 ```ts
 const agent = await client.agents.upsert("research-assistant", {
@@ -89,11 +101,11 @@ const agent = await client.agents.upsert("research-assistant", {
 });
 ```
 
-When the agent has been idle for `idleSeconds`, its Durable Object alarm triggers a memory consolidation pass, writes the updated `/workspace/MEMORY.md` commit to the agent's repository, and emits a `dream_completed` event (and `agent.dream_completed` webhook).
+When the session has been idle for `idleSeconds`, camelRun triggers a memory consolidation pass, writes the updated `/workspace/MEMORY.md` commit to the session's repository, and emits a `dream_completed` event (and a webhook; see [Webhooks](/camelrun/webhooks)).
 
 ### On-demand dreaming
 
-Trigger consolidation immediately at any time with `POST /v2/agents/:idOrKey/dream` (`agent.dream()`):
+Trigger consolidation immediately at any time with `POST /v3/sessions/{session}/dream` (or the hosted `/v3/mcp` tool `dream`, or `agent.dream()` in the v2 SDK):
 
 ```ts
 const dream = await agent.dream();
@@ -102,6 +114,6 @@ console.log(dream);
 ```
 
 ```bash
-curl -s -X POST "https://run.camelai.com/v2/agents/research-assistant/dream" \
+curl -s -X POST "https://run.camelai.com/v3/sessions/research-assistant/dream" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 ```

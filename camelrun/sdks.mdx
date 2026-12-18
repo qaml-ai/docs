@@ -1,19 +1,19 @@
 ---
 title: 'camelRun v2 TypeScript SDK (@camelai/run)'
 sidebarTitle: 'TypeScript SDK'
-description: 'Reference for the zero-dependency @camelai/run v2 TypeScript SDK: CamelRun, CamelRunAdmin, AgentHandle, defineTool, ToolSession, SSE helpers, and CamelRunError.'
+description: 'Reference for the @camelai/run v2 TypeScript SDK: CamelRun, CamelRunAdmin, AgentHandle, defineTool, ToolSession, SSE helpers, and CamelRunError.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/sdks.md)
 
-The camelRun v2 TypeScript SDK (`@camelai/run` `2.0.0`) has zero runtime dependencies and runs in Node 22+, Bun, Deno, and Cloudflare Workers.
+The published TypeScript SDK (`@camelai/run` `2.0.1`) has zero runtime dependencies and runs in Node 22+, Bun, Deno, and Cloudflare Workers.
 
 ```bash
 npm install @camelai/run
 ```
 
 <Note>
-Other languages (Python, Go, Rust, Ruby) can call the `/v2/*` REST, SSE, and WebSocket API directly using standard HTTP and WebSocket libraries. See [REST and WebSocket API](/camelrun/api).
+The published `@camelai/run` package calls the v2 API for now. Its methods, `AgentHandle`, and `client.agents` namespace address **sessions** in v3 terminology (`client.definitions` addresses **agents**, and `agentToken` matches v3 `sessionToken`). In v2 paths a session is called an agent. For direct v3 REST calls and hosted MCP (`/v3/mcp`), or for other languages, see [REST and WebSocket API](/camelrun/api).
 </Note>
 
 ## Initialization
@@ -36,7 +36,7 @@ const me = await client.me();
 client.close();
 ```
 
-For self-hosted or operator tenant creation (`POST /v2/tenants`):
+For self-hosted or operator tenant creation (`POST /v2/tenants`, v2 admin endpoint):
 
 ```ts
 const tenant = await CamelRun.createTenant({
@@ -56,9 +56,9 @@ const tenant = await CamelRun.createTenant({
 | `client.tokens` | `create(input?)`, `list()`, `delete(id)` |
 | `client.providers` | `set(provider, { apiKey, baseUrl?, modelAliases? })` |
 | `client.billing` | `get()`, `addCredits({ amountUsd, refId?, note?, adminKey })` |
-| `client.definitions` | `upsert(slug, config)`, `list()`, `delete(slug)` |
+| `client.definitions` | `upsert(slug, config)`, `list()`, `delete(slug)` (manages agents via `/v2/definitions`) |
 | `client.repos` | `create({ name? })`, `list()`, `get(repoId)`, `delete(repoId)`, `read(repoId, { path, at?, offset?, limit? })`, `write(repoId, input)`, `restore(repoId, { targetCommit, ref?, message? })`, `ls(repoId, opts?)`, `grep(repoId, input)`, `history(repoId, opts?)` |
-| `client.agents` | `upsert(key, config)`, `get(idOrKey, { tools? })`, `list()`, `delete(idOrKey)` |
+| `client.agents` | `upsert(key, config)`, `get(idOrKey, { tools? })`, `list()`, `delete(idOrKey)` (manages sessions via `/v2/agents`) |
 | `client.runs` | `create<TOutput>({ input, model?, instructions?, outputSchema?, tools?, maxSteps? })` |
 | `client.decisions` | `decide<TChoice>({ input, choices, instructions?, model? })` |
 | `client.voice` | `createSession({ agentIdOrKey, provider, voice? })`, `invokeTool(sessionId, { name, args?, callId? })` |
@@ -69,7 +69,7 @@ const tenant = await CamelRun.createTenant({
 
 ## `AgentHandle`
 
-Returned by `client.agents.upsert()`, `client.agents.get()`, and `agent.fork()`.
+Returned by `client.agents.upsert()`, `client.agents.get()`, and `agent.fork()`. Each handle points to one session.
 
 Properties: `id`, `key`, `agentToken`, `repoId`, `branch`, `model`, `created`, `summary`.
 
@@ -97,7 +97,7 @@ Properties: `id`, `key`, `agentToken`, `repoId`, `branch`, `model`, `created`, `
 | `agent.ensureToolSession()` | Explicitly open the attached-tool WebSocket (`ToolSession`) |
 | `agent.onEvent(listener)` | Subscribe to live events arriving over the tool WebSocket (returns unsubscribe function) |
 | `agent.delete()` | Close local tool session and `DELETE /v2/agents/:id` |
-| `agent.close()` | Close local tool WebSocket without deleting the remote agent |
+| `agent.close()` | Close local tool WebSocket without deleting the remote session |
 
 ## Local tools and SSE utilities
 

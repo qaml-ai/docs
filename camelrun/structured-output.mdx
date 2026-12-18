@@ -1,14 +1,16 @@
 ---
-title: 'Structured output and JSON Schema validation in camelRun v2'
+title: 'Structured output and JSON Schema validation in camelRun'
 sidebarTitle: 'Structured output'
-description: 'Pass outputSchema to camelRun v2 agent runs and stateless runs to get schema-validated JSON in run.output.'
+description: 'Pass outputSchema to camelRun session runs and stateless runs to get schema-validated JSON in run.output.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/structured-output.md)
 
-Pass a JSON Schema object in `outputSchema` on an agent run (`POST /v2/agents/:idOrKey/runs`), an initial `PUT /v2/agents/:key` prompt, or a stateless run (`POST /v2/runs`) to receive validated JSON in `run.output`.
+Pass a JSON Schema object in `outputSchema` on a session run (`POST /v3/sessions/{session}/runs` or `POST /v3/sessions/{session}/messages`) or a stateless run (`POST /v3/runs`) to receive validated JSON in `run.output`. The same `outputSchema` field works on the hosted `/v3/mcp` tools `start_run`, `send_message`, and `run_stateless`.
 
-## Structured output on an agent run
+## Structured output on a session run
+
+The TypeScript SDK (`@camelai/run` 2.x) calls v2 endpoints, where a session is called an `agent` in code:
 
 ```ts
 interface TicketTriage {
@@ -40,7 +42,7 @@ console.log(run.output);
 ### Over REST
 
 ```bash
-curl -s -X POST "https://run.camelai.com/v2/agents/triage-agent/runs" \
+curl -s -X POST "https://run.camelai.com/v3/sessions/triage-session/runs" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -59,18 +61,18 @@ curl -s -X POST "https://run.camelai.com/v2/agents/triage-agent/runs" \
 
 ## Validation and automatic repair
 
-When `outputSchema` is set on an agent run:
+When `outputSchema` is set on a session run:
 
-1. The agent can still call tools across multiple steps before producing its final answer.
-2. When the model returns its final message with no tool calls, camelRun parses the response as JSON and validates it against `outputSchema`.
+1. The model can still run tool steps across multiple rounds before producing its final answer.
+2. When the model returns its final message without invoking a tool, camelRun parses the response as JSON and validates it against `outputSchema`.
 3. If parsing or validation fails and steps remain within `maxSteps`, camelRun automatically sends one repair turn telling the model the validation error so it can return valid JSON.
 4. If the repaired response still fails validation, the run ends with `status: "failed"` and error code `output_schema_invalid` (`422`).
 
-On a stateless run (`POST /v2/runs`), invalid JSON fails immediately with `422 output_schema_invalid`.
+On a stateless run (`POST /v3/runs`), invalid JSON fails immediately with `422 output_schema_invalid`.
 
 ## Classification with `/v2/decisions`
 
-If you only need to classify an input into a fixed list of choices with calibrated probabilities, use `POST /v2/decisions` instead of writing a full schema:
+This endpoint is v2 for now. If you only need to classify an input into a fixed list of choices with calibrated probabilities, use `POST /v2/decisions` instead of writing a full schema:
 
 ```ts
 const decision = await client.decisions.decide({

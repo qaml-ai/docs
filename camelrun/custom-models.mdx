@@ -1,16 +1,16 @@
 ---
-title: 'Use custom model servers, vLLM, Ollama, or gateways in camelRun v2'
+title: 'Custom model servers, vLLM, Ollama, and gateways in camelRun'
 sidebarTitle: 'Custom models'
-description: 'Configure custom OpenAI-compatible, Anthropic, or Gemini model servers in camelRun v2 using PUT /v2/providers/:provider with baseUrl, apiStyle, headers, and modelAliases.'
+description: 'Configure custom OpenAI-compatible, Anthropic, or Gemini model servers via PUT /v2/providers/:provider with baseUrl, apiStyle, and modelAliases.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/custom-models.md)
 
-You can point camelRun v2 at any HTTPS model server (such as vLLM, Ollama behind a tunnel, LiteLLM, Azure OpenAI deployments, or an internal gateway) by configuring a provider with `baseUrl`, `apiStyle`, optional custom `headers`, and `modelAliases`.
+You can point camelRun at any HTTPS model server (such as vLLM, Ollama behind a tunnel, LiteLLM, Azure OpenAI deployments, or an internal gateway) by configuring a provider with `baseUrl`, `apiStyle`, optional custom `headers`, and `modelAliases`.
 
 ## Register a custom provider
 
-Use `PUT /v2/providers/:provider` (or a scoped provider at `PUT /v2/key-scopes/:scope/providers/:provider`) with a custom provider name such as `custom` or your own lowercase slug:
+Provider registration endpoints (`/v2/providers` and `/v2/key-scopes`) are v2 for now. Use `PUT /v2/providers/:provider` (or a scoped provider at `PUT /v2/key-scopes/:scope/providers/:provider`) with a custom provider name such as `custom` or your own lowercase slug:
 
 ```bash
 curl -s -X PUT "https://run.camelai.com/v2/providers/custom" \
@@ -40,9 +40,11 @@ curl -s -X PUT "https://run.camelai.com/v2/providers/custom" \
 
 Either `apiKey` or a non-empty `headers` map is required. If your gateway authenticates exclusively through custom headers (for example `X-API-Key` or `CF-Access-Client-Id` / `CF-Access-Client-Secret`), you can omit `apiKey` and supply `headers` alone.
 
-## Use your custom model in an agent
+## Use your custom model in a session
 
-Reference the model as `<provider>/<modelOrAlias>`:
+Reference the model as `<provider>/<modelOrAlias>` on an agent (`POST /v3/agents`) or a session (`POST /v3/sessions`).
+
+The TypeScript SDK (`@camelai/run` 2.x) below calls v2 endpoints, where `client.agents.upsert` creates or updates a session:
 
 ```ts
 const agent = await client.agents.upsert("local-llm-agent", {
@@ -54,11 +56,11 @@ const run = await agent.run("Explain content-addressed storage in two sentences.
 console.log(run.text);
 ```
 
-Any entries you declare in `modelAliases` automatically appear in `GET /v2/models` as `<provider>/<alias>` with `available: true`.
+Any entries you declare in `modelAliases` automatically appear in `GET /v3/models` as `<provider>/<alias>` with `available: true`.
 
 ## Azure OpenAI deployments
 
-To bring your own Azure OpenAI resource, configure the `azure` provider with your resource endpoint and deployment aliases:
+To bring your own Azure OpenAI resource, configure the `azure` provider (`PUT /v2/providers/azure`, v2) with your resource endpoint and deployment aliases:
 
 ```bash
 curl -s -X PUT "https://run.camelai.com/v2/providers/azure" \
@@ -74,4 +76,4 @@ curl -s -X PUT "https://run.camelai.com/v2/providers/azure" \
   }'
 ```
 
-Then set `model: "azure/prod-gpt"` on your agents or definitions.
+Then set `model: "azure/prod-gpt"` on your agents or sessions.

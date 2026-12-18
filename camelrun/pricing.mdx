@@ -1,28 +1,28 @@
 ---
-title: 'camelRun v2 pricing, billing, and spend limits'
+title: 'camelRun pricing, billing, and spend limits'
 sidebarTitle: 'Pricing and billing'
-description: 'How camelRun v2 prices active agent time ($0.05/hr), Linux containers (from $0.074/hr), model tokens, starter credits, and spendLimitUsd caps.'
+description: 'How camelRun prices active session time ($0.05/hr), Linux containers (from $0.074/hr), model tokens, starter credits, and spendLimitUsd caps.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/pricing.md)
 
-camelRun v2 is prepaid with no subscriptions, no per-seat fees, and no charges for idle agents. Your account tracks prepaid credit in USD (`balanceUsd`), BYOK runtime credit (`infraCreditUsd`), a monthly cap (`monthlyCapUsd`), and per-agent or per-run `spendLimitUsd` limits.
+camelRun is prepaid with no subscriptions, no per-seat fees, and no charges for idle sessions. Your account tracks prepaid credit in USD (`balanceUsd`), BYOK runtime credit (`infraCreditUsd`), a monthly cap (`monthlyCapUsd`), and per-session or per-run `spendLimitUsd` limits.
 
 ## Pricing summary
 
-Every run settles usage against your tenant ledger (`GET /v2/billing`) and daily usage table (`GET /v2/usage?days=30`):
+Every run settles usage against your team ledger (`GET /v3/billing`) and usage breakdown (`GET /v3/usage?days=30` or `GET /v3/usage?by=session`):
 
 | Resource | Rate | Notes |
 | --- | --- | --- |
-| **Active agent time (`agentMs`)** | **`$0.05` per active agent-hour** (about `$0.0000139/sec`) | Billed per second (metered to the millisecond) while a run is actively `running`. Applies on BYOK runs too. |
-| **Idle, queued, parked, and approval-waiting agents** | **`$0`** | Idle agents, queued prompts, runs waiting on human input (`input_required`), and runs parked on a signal (`delegate`/`wait_agent`, WebSocket tool calls, async webhook callbacks) are not billed. |
+| **Active session time (`activeMs`)** | **`$0.05` per active hour** (about `$0.0000139/sec`) | Billed per second (metered to the millisecond) while a run is actively `running`. Reported in `usage.activeMs` (top-level `activeMs` on indexed runs) and `totals.activeTimeUsd` when requesting `?include=responses`. Applies on BYOK runs too. |
+| **Idle, queued, parked, and approval-waiting sessions** | **`$0`** | Idle sessions, queued prompts, runs waiting on input (`input_required`), and runs parked on a signal (`delegate`/`wait_agent`, WebSocket tool steps, async webhook callbacks) are not billed. |
 | **Active Linux container execution (`bash`, `vmMs`)** | **About `$0.129/hr` at the default size** | Billed for active command execution, metered to the millisecond. See [Linux container rates](#linux-container-rates) for each size. Idle time and pre-warming are free. |
-| **Storage (`camelFS` repos & history)** | **`$0` right now** | Versioned `camelFS` repositories and conversation history are currently unmetered. |
-| **Model tokens (BYOK)** | **`$0` from camelRun** | Configure your own provider key (`PUT /v2/providers/:provider` or key scopes) and your provider bills you directly. Active agent time and container execution still apply. |
+| **Storage (`camelFS` repos and history)** | **`$0` right now** | Versioned `camelFS` repositories and conversation history are currently unmetered. |
+| **Model tokens (BYOK)** | **`$0` from camelRun** | Configure your own provider key (`PUT /v2/providers/:provider` or key scopes, v2) and your provider bills you directly. Active session time and container execution still apply. |
 | **Model tokens (platform keys)** | **Pass-through at provider price** | No markup on direct providers. On OpenRouter, camelRun enforces **Zero Data Retention** (`data_collection: "deny"`) on every request. |
 | **Web search (`web_search`)** | **`$0.00025` to `$0.007`/search** | Cloudflare Web Search with Ceramic (default) `$0.00025`, Cloudflare with Exa `$0.007`, Cloudflare with Linkup `$0.005`, direct Exa `$0.007`, Brave `$0.005`, Parallel `$0.001`. `$0` on your own Exa, Brave, or Parallel key. |
 | **Browser (`browser`)** | **`$0` (Kitesurf) / `$0.09`/browser-hr (Chromium)** | Kitesurf (default engine) is `$0` while in beta. Chromium bills by reported browser time. `$0` on your own CDP browser endpoint. |
-| **Media and voice** | **Pass-through** | Image generation (`POST /v2/images`, OpenAI `gpt-image-2.5-flare` at `$5`/1M text in, `$8`/1M image in, `$30`/1M image out), transcription (`POST /v2/transcriptions`, `$0.006`/min on `whisper-1`), speech (`POST /v2/speech`, `$15`/1M chars on `gpt-4o-mini-tts` and `tts-1`, `$30`/1M on `tts-1-hd`), and realtime voice calls (`POST /v2/voice/calls`, metered by audio/token usage). SVG rendering (`POST /v2/images/render`) is `$0`. |
+| **Media and voice (v2)** | **Pass-through** | Image generation (`POST /v2/images`, OpenAI `gpt-image-2.5-flare` at `$5`/1M text in, `$8`/1M image in, `$30`/1M image out), transcription (`POST /v2/transcriptions`, `$0.006`/min on `whisper-1`), speech (`POST /v2/speech`, `$15`/1M chars on `gpt-4o-mini-tts` and `tts-1`, `$30`/1M on `tts-1-hd`), and realtime voice calls (`POST /v2/voice/calls`, metered by audio and token usage). SVG rendering (`POST /v2/images/render`) is `$0`. |
 
 ## Linux container rates
 
@@ -39,13 +39,13 @@ Run usage reports include `vmMs` (active command time), `vmUsd` (container charg
 
 ## Starter trial credit and adding credit
 
-- **Starter trial credit:** Every verified sign-up (Google, GitHub, or email) gets **`$1.00` in free model credit** gated to **`azure/gpt-6-luna`** until you add paid credit or configure your own provider key (BYOK), plus **`$5` in BYOK runtime credit** (`infraCreditUsd`) that covers active agent time and Linux container execution when running on your own provider keys.
-- **Buying credit:** Add `$5` to `$1,000` at a time from [run.camelai.com/console/billing](https://run.camelai.com/console/billing) or via `POST /v2/billing/checkout` (a 5.5% payment processing fee applies at checkout).
+- **Starter trial credit:** Every verified sign-up (Google, GitHub, or email) gets **`$1.00` in free model credit** gated to **`azure/gpt-6-luna`** until you add paid credit or configure your own provider key (BYOK), plus **`$5` in BYOK runtime credit** (`infraCreditUsd`) that covers active session time and Linux container execution when running on your own provider keys.
+- **Buying credit:** Add `$5` to `$1,000` at a time from [run.camelai.com/console/billing](https://run.camelai.com/console/billing) or via `POST /v2/billing/checkout` (this checkout endpoint is v2 for now; a 5.5% payment processing fee applies at checkout).
 - **Default production model:** When you omit `model` (or pass `camelrun/default`), camelRun runs **`azure/gpt-6.1-terra`** (or `azure/gpt-6-luna` on the `$1.00` starter trial credit).
 
 ## Built-in model catalog rates
 
-Per 1 million tokens when using platform keys (`GET /v2/models` returns the full live list of models and rates available to your tenant):
+Per 1 million tokens when using platform keys (`GET /v3/models` returns the full live list of usable models and rates available to your team):
 
 | Model ID | Input (per 1M tokens) | Output (per 1M tokens) |
 | --- | --- | --- |
@@ -65,50 +65,41 @@ Per 1 million tokens when using platform keys (`GET /v2/models` returns the full
 | `gemini/gemini-2.5-pro` | $1.25 ($2.50 above 200K input tokens) | $10.00 ($15.00 above 200K input tokens) |
 | `gemini/gemini-2.5-flash` | $0.30 | $2.50 |
 
-When you configure your own provider API key (`PUT /v2/providers/:provider` or a key scope), model tokens cost `$0` from camelRun and are billed directly by your provider. BYOK runs still settle active agent time (`$0.05/hr`) and [container execution](#linux-container-rates), drawing from `infraCreditUsd` first before touching `balanceUsd`.
+When you configure your own provider API key (`PUT /v2/providers/:provider` or a key scope, both v2 for now), model tokens cost `$0` from camelRun and are billed directly by your provider. BYOK runs still settle active session time (`$0.05/hr`) and [container execution](#linux-container-rates), drawing from `infraCreditUsd` first before touching `balanceUsd`.
 
 ## Checking balance and usage
 
-Call `GET /v2/billing` (or `client.billing.get()`) for your balance, remaining BYOK runtime credit, monthly cap, active agent concurrency, and recent daily breakdown:
+Call `GET /v3/billing` with a team API key for your balance, remaining BYOK runtime credit, monthly cap, `busySessions` and `concurrentSessions` counts (`{ busy, limit, queued }`), recent ledger entries (`recent`), and daily usage (`usage`). Pass `?detail=false` for a compact balance.
+
+```bash
+curl -s "https://run.camelai.com/v3/billing" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+For daily usage rows over 1 to 365 days, call `GET /v3/usage?days=30`. To break down usage by session, pass `?by=session` (or add `&session=<sessionId>` for one session):
+
+```bash
+curl -s "https://run.camelai.com/v3/usage?by=session&days=30" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+If you use the published `@camelai/run` TypeScript SDK (which calls v2 endpoints, where `busyAgents` and `agentMs` are the v2 field names for busy sessions and active session time):
 
 ```ts
 const billing = await client.billing.get();
 console.log(billing.balanceUsd, billing.infraCreditUsd, billing.monthlyCapUsd, billing.usage);
 ```
 
-```json
-{
-  "balanceUsd": 24.85,
-  "infraCreditUsd": 5.0,
-  "monthlyCapUsd": 1000,
-  "busyAgents": { "busy": 1, "limit": 25 },
-  "usage": [
-    {
-      "day": "2026-12-01",
-      "model": "azure/gpt-6.1-terra",
-      "runsCount": 14,
-      "inputTokens": 42100,
-      "outputTokens": 8450,
-      "vmMs": 1240,
-      "agentMs": 38500,
-      "costUsd": 0.084947
-    }
-  ]
-}
-```
-
-For daily usage rows over 1 to 365 days, call `GET /v2/usage?days=30`.
-
 ## Spend limits
 
-camelRun v2 lets you cap spend at two levels:
+camelRun lets you cap spend at two levels:
 
-### Agent-level `spendLimitUsd`
+### Session-level `spendLimitUsd`
 
-Set `spendLimitUsd` when upserting an agent (`PUT /v2/agents/:key`) or update it atomically while the agent is idle with `PATCH /v2/agents/:idOrKey/spend-limit`:
+Set a default `spendLimitUsd` on an agent (`POST /v3/agents`), set it when creating a session (`POST /v3/sessions`), or update it atomically while the session is idle with `PATCH /v3/sessions/{session}/spend-limit`:
 
 ```bash
-curl -X PATCH "https://run.camelai.com/v2/agents/support-user-42/spend-limit" \
+curl -X PATCH "https://run.camelai.com/v3/sessions/support-user-42/spend-limit" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"spendLimitUsd": 5, "expectedSpendLimitUsd": 10}'
@@ -116,7 +107,7 @@ curl -X PATCH "https://run.camelai.com/v2/agents/support-user-42/spend-limit" \
 
 ### Per-run `spendLimitUsd`
 
-Pass `spendLimitUsd` on `POST /v2/agents/:idOrKey/runs` (`agent.run(prompt, { spendLimitUsd: 0.25 })`) to bound a single run:
+Pass `spendLimitUsd` on `POST /v3/sessions/{session}/messages` or `POST /v3/sessions/{session}/runs` to bound a single run. With the published TypeScript SDK (which calls v2 endpoints, where `agent` in code addresses a session):
 
 ```ts
 const run = await agent.run("Analyze the repository and summarize issues.", {
@@ -128,15 +119,15 @@ const run = await agent.run("Analyze the repository and summarize issues.", {
 Rules for per-run `spendLimitUsd`:
 
 - When metered usage reaches `spendLimitUsd`, the run stops with error code `spend_limit_exceeded` (HTTP `402`).
-- Charges from a model response or container command already in progress when the limit is crossed still count.
+- Charges from a model step or container command already in progress when the limit is crossed still count.
 - A `spendLimitUsd` of `0` stops the run before calling the model.
 - **Queueing required**: A run that supplies `spendLimitUsd` must use `whileRunning: "queue"`. Passing `spendLimitUsd` with `whileRunning: "steer"` is rejected with `400 invalid_spend_limit`. Steering an active run keeps the active run's existing limit.
-- Runs with `spendLimitUsd` execute individually even when the agent uses `queue: { mode: "batch" }`.
+- Runs with `spendLimitUsd` execute individually even when the session uses `queue: { mode: "batch" }`.
 
-## End-user billing in v2
+## Per-person billing
 
-camelRun v2 removed the built-in end-user wallet API (`/v1/end-users/*`). Multi-user applications track customer balances and entitlements in their own database, pass each user's remaining budget as `spendLimitUsd` on runs, and read `run.usage.costUsd` or `usage.recorded` webhooks to deduct customer credits. See [Multi-user apps](/camelrun/multi-user).
+camelRun does not include a built-in end-user wallet API (removed after v1). Multi-user applications track each person's balance and entitlements in their own database, pass their remaining budget as `spendLimitUsd` on runs, and read `run.usage.costUsd` or `usage.recorded` webhooks to deduct customer credits. See [Multi-user apps](/camelrun/multi-user).
 
-## Adding tenant credits (self-hosted / admin)
+## Adding team credits (self-hosted / admin)
 
-Operators with `X-Admin-Key` can grant credits idempotently by `refId` using `POST /v2/billing/credits` (`client.billing.addCredits({ amountUsd, refId, note, adminKey })`). Reusing the same `refId` applies the grant only once.
+This admin endpoint is v2 for now. Operators with `X-Admin-Key` can grant credits idempotently by `refId` using `POST /v2/billing/credits` (`client.billing.addCredits({ amountUsd, refId, note, adminKey })`). Reusing the same `refId` applies the grant only once.

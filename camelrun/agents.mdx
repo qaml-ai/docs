@@ -1,16 +1,89 @@
 ---
-title: 'Definitions: reusable agent templates in camelRun v2'
-sidebarTitle: 'Definitions'
-description: 'Save reusable agent configurations at PUT /v2/definitions/:slug and instantiate agents, sub-agents, and channels from them.'
+title: 'camelRun agents: reusable instructions, models, and tools'
+sidebarTitle: 'Agents'
+description: 'Create reusable camelRun agents at POST /v3/agents to share instructions, models, tools, and defaults across sessions.'
 ---
 
-[View as Markdown](https://camelai.com/docs/camelrun/definitions.md)
+[View as Markdown](https://camelai.com/docs/camelrun/agents.md)
 
-A **definition** is a named, reusable agent configuration stored per tenant and addressed by its `slug` (such as `support-triage` or `code-reviewer`). Definitions let you share model settings, instructions, built-in suites, webhook tools, MCP servers, queue modes, dreaming settings, and spend limits across many agents, sub-agents, and inbound channels.
+An **agent** is a named, reusable template stored per tenant with a stable ID (`agent_...`), a `slug` (such as `support-triage` or `code-reviewer`), and an optional display `name`. Agents let you share instructions, model settings, built-in suites, webhook tools, MCP servers, handoff tools, queue modes, dreaming settings, and spend limits across many sessions, child sessions, and inbound channels.
 
-## Create or update a definition
+The slug `unassigned` and the `agent_` prefix are reserved.
 
-Use `PUT /v2/definitions/:slug` (or `client.definitions.upsert(slug, config)`):
+## Create and manage an agent
+
+Use `POST /v3/agents` to create an agent with a required `slug`, optional display `name` (defaults to the slug), and configuration defaults at the top level. Address an existing agent by its ID (`agent_...`) or `slug` on `/v3/agents/:idOrSlug`.
+
+```bash
+# Create an agent
+curl -s -X POST "https://run.camelai.com/v3/agents" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "slug": "support-triage",
+    "name": "Support triage",
+    "model": "azure/gpt-6.1-terra",
+    "instructions": "Triage incoming customer tickets.",
+    "builtins": ["files", "human"],
+    "spendLimitUsd": 5
+  }'
+
+# List all agents
+curl -s "https://run.camelai.com/v3/agents" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+# Read one agent (by ID or slug)
+curl -s "https://run.camelai.com/v3/agents/support-triage" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+
+# Edit selected fields (keeps ID, slug, and unchanged defaults)
+curl -s -X PATCH "https://run.camelai.com/v3/agents/support-triage" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Customer care"}'
+
+# Replace all defaults
+curl -s -X PUT "https://run.camelai.com/v3/agents/support-triage" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "azure/gpt-6.1-terra",
+    "instructions": "Triage incoming customer tickets. Ask clarifying questions when needed.",
+    "builtins": ["files", "human"],
+    "spendLimitUsd": 5
+  }'
+
+# Delete an agent (existing sessions keep running with their original agentId)
+curl -s -X DELETE "https://run.camelai.com/v3/agents/support-triage" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY"
+```
+
+Responses return the agent's identifiers and put its defaults under `config`:
+
+```json
+{
+  "id": "agent_59a8775d979843338bfa31ebee9f5930",
+  "slug": "support-triage",
+  "name": "Support triage",
+  "config": {
+    "model": "azure/gpt-6.1-terra",
+    "instructions": "Triage incoming customer tickets.",
+    "builtins": ["files", "human"],
+    "spendLimitUsd": 5
+  },
+  "createdAt": 1781000000000,
+  "updatedAt": 1781000000000
+}
+```
+
+- `PATCH /v3/agents/:idOrSlug` replaces only the supplied top-level fields. Updating `name` alone preserves `id`, `slug`, `config`, and the config revision (`updatedAt`).
+- `PUT /v3/agents/:idOrSlug` replaces all defaults.
+- `DELETE /v3/agents/:idOrSlug` removes the agent while keeping its sessions and their original `agentId`. Recreating the same slug later assigns a new `agent_...` ID.
+- A missing agent returns `404 agent_not_found`.
+
+### With the TypeScript SDK
+
+The published TypeScript SDK (`@camelai/run` 2.0.1) calls the v2 API for now, where agents are named `definitions` and sessions are named `agents`:
 
 ```ts
 const def = await client.definitions.upsert("support-triage", {
@@ -32,36 +105,22 @@ const def = await client.definitions.upsert("support-triage", {
 });
 ```
 
-### Over REST
+## Create sessions from an agent
+
+Pass an agent ID or slug in `agent` when calling `POST /v3/sessions`. Any field you supply at the top level overrides the agent's default for that session; omitted fields inherit from the agent.
 
 ```bash
-# Upsert a definition
-curl -s -X PUT "https://run.camelai.com/v2/definitions/support-triage" \
+curl -s -X POST "https://run.camelai.com/v3/sessions" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "azure/gpt-6.1-terra",
-    "instructions": "Triage incoming customer tickets.",
-    "builtins": ["files", "human"],
-    "spendLimitUsd": 5
+    "agent": "support-triage",
+    "key": "support-42",
+    "spendLimitUsd": 2
   }'
-
-# List all definitions
-curl -s "https://run.camelai.com/v2/definitions" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY"
-
-# Read one definition
-curl -s "https://run.camelai.com/v2/definitions/support-triage" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY"
-
-# Delete a definition
-curl -s -X DELETE "https://run.camelai.com/v2/definitions/support-triage" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY"
 ```
 
-## Create agents from a definition
-
-Pass `definition: "<slug>"` when upserting an agent. Any field you pass explicitly on the agent overrides the definition's value for that field; omitted fields inherit from the definition.
+With `@camelai/run` (`2.0.1`, calling the v2 API where `agents.upsert` creates a session and `definition` names the agent slug):
 
 ```ts
 const agent = await client.agents.upsert(`support-${ticketId}`, {
@@ -75,8 +134,10 @@ const agent = await client.agents.upsert(`support-${ticketId}`, {
 });
 ```
 
-- When an agent uses a definition and calls a signed MCP server (`auth: { type: "runtime" }`), the signed JWT automatically includes the `definition` claim with the slug name.
-- Definitions can also be referenced by [delegated child agents](/camelrun/multi-agent) (`delegate` / `spawn_agent` with `definition: "<slug>"`) and by [channels](/camelrun/channels) (`POST /v2/channels` with `definition: "<slug>"`).
-- Updating a definition affects agents created or re-upserted afterward. To update an existing agent with a definition's latest config, call `PUT /v2/agents/:key` with `{ definition: "<slug>" }`.
+- **Snapshots and updates**: A session copies its agent's settings at creation and records `agent`, `agentId`, `agentName`, and `agentRevision`. Editing the agent updates defaults for future sessions only. To find sessions whose model differs from their agent's current default, call `GET /v3/sessions?agent=support-triage&modelDiffers=true`, then update idle sessions with `PATCH /v3/sessions/:idOrKey/model`.
+- **Inline sessions**: Omitting `agent` on `POST /v3/sessions` creates a separate **Untitled agent** with a generated slug that you can rename with `PATCH /v3/agents/:idOrSlug`.
+- **Handoff tools**: Set `handoffTools` on an agent (for example `["transfer_to_support"]`) to mark tools that end a run cleanly on handoff (`handedOff: true`, `handoff: { tool, callId, at }`). New sessions snapshot the list; pass `[]` to clear it.
+- **Runtime JWTs**: When a session created from an agent calls a signed MCP server (`auth: { type: "runtime" }`), the signed JWT keeps the `definition` claim containing the agent's slug.
+- **Child sessions and channels**: Agents can also be referenced by [delegated child sessions](/camelrun/multi-agent) (`delegate` / `spawn_agent` with `definition: "<slug>"`) and by [channels](/camelrun/channels) (`POST /v2/channels` with `definition: "<slug>"`; channel endpoints stay on v2 for now, where a session is called an agent).
 
-All `/v2/definitions` endpoints require a tenant API key (`cr_live_...`).
+All `/v3/agents` endpoints require a full-access tenant API key (`cr_live_...`) or an OAuth grant with `agents` access (plus `credential:write` when managing stored credentials). Session tokens (`agt_tok_...`) cannot manage agents.

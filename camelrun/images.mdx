@@ -1,16 +1,18 @@
 ---
-title: 'Images, SVG rendering, and image moderation in camelRun v2'
+title: 'Images, SVG rendering, and moderation in camelRun (v2 API)'
 sidebarTitle: 'Images and SVG rendering'
-description: 'Generate images with POST /v2/images, render SVG cards to PNG with POST /v2/images/render, moderate images, and enable render_image and view_image.'
+description: 'Generate images with POST /v2/images, render SVG to PNG with POST /v2/images/render, moderate images, and use render_image and view_image.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/images.md)
 
-camelRun v2 provides endpoints for generating images (`POST /v2/images`), fetching stored images (`GET /v2/images/:id`), rendering SVG cards to PNG (`POST /v2/images/render`), and moderating images (`POST /v2/moderations/images`), plus built-in agent tools for rendering and inspecting images in CamelFS repositories.
+camelRun provides endpoints for generating images (`POST /v2/images`), fetching stored images (`GET /v2/images/:id`), rendering SVG cards to PNG (`POST /v2/images/render`), and moderating images (`POST /v2/moderations/images`), plus built-in session tools for rendering and inspecting images in CamelFS repositories.
+
+These image and moderation endpoints are v2 for now.
 
 ## Generate and retrieve images
 
-`POST /v2/images` generates an image (using `gpt-image-1` by default, with your tenant OpenAI key or the platform key), stores it in R2, settles usage, and returns its ID and URL:
+`POST /v2/images` generates an image (using `gpt-image-1` by default, with your tenant OpenAI key or the platform key), stores it, settles usage, and returns its ID and URL:
 
 ```ts
 const generated = await client.media.generateImage({
@@ -91,10 +93,10 @@ const badge = await client.images.render(
 | Combined input base64 data | 14 MiB |
 | Text measurements | 400 per render |
 
-## Agent built-in image tools
+## Built-in image tools
 
-- **`builtins: ["images"]`** exposes `render_image({ svg, files?, path })`. The agent provides SVG markup, an optional map of image names to repository file paths, and an output `path`. camelRun renders the PNG, commits it to the agent's repository at `path`, and shows the rendered image back to the model so it can visually verify its layout.
-- **`builtins: ["files"]`** includes `view_image({ path, at? })`, which lets the model inspect any existing PNG, JPEG, GIF, or WebP stored in its repository (optionally at a specific ref or commit).
+- **`builtins: ["images"]`** exposes `render_image({ svg, files?, path })`. The model provides SVG markup, an optional map of image names to repository file paths, and an output `path`. camelRun renders the PNG, commits it to the session's repository at `path`, and shows the rendered image back to the model so it can visually verify its layout.
+- **`builtins: ["files"]`** includes `view_image({ path, at? })`, which lets the model inspect any existing PNG, JPEG, GIF, or WebP stored in the session's repository (optionally at a specific ref or commit).
 
 ## Moderate images (`POST /v2/moderations/images`)
 

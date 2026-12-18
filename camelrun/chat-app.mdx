@@ -1,30 +1,30 @@
 ---
-title: 'Build an AI agent chat app with camelRun v2'
+title: 'Build a streaming AI chat app with camelRun'
 sidebarTitle: 'Build a chat app'
-description: 'Stream a camelRun v2 agent into a web app using server routes, SSE (?after=...&follow=1), scoped agent tokens, and human inputs.'
+description: 'Stream a camelRun session into a web app using server routes, SSE (?after=...&follow=1), scoped session tokens, and human inputs.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/chat-app.md)
 
-To build a chat UI backed by camelRun v2, map each user conversation or thread to a keyed agent (`PUT /v2/agents/:key`), start runs with `wait: false` from your backend, and stream live events to the browser over Server-Sent Events (SSE) or WebSocket.
+To build a chat UI backed by camelRun, create a reusable agent (`POST /v3/agents`), map each person's conversation or thread to a keyed session (`POST /v3/sessions`), start runs with `wait: false` from your backend, and stream live events to the browser over Server-Sent Events (SSE) or WebSocket.
 
 Your tenant API key (`cr_live_...`) always stays on your server.
 
 ## Architecture
 
-1. **Provision the thread's agent on your server** with `client.agents.upsert("thread-" + threadId, config)`. Upserting is idempotent and returns the agent's `id` and scoped `agentToken` (`agt_tok_...`).
-2. **Load chat history** from `GET /v2/agents/:idOrKey/history?before=latest&limit=50`.
-3. **Send messages** through your server (`POST /v2/agents/:idOrKey/runs` with `wait: false`, an `idempotencyKey`, and optional `actor` and `spendLimitUsd`).
-4. **Stream live events** from `GET /v2/agents/:idOrKey/events?after=<cursor>&follow=1` with `Accept: text/event-stream`.
-5. **Answer pending approvals or questions** through your server via `POST /v2/agents/:idOrKey/inputs/:inputId`.
+1. **Create the thread's session on your server** with `POST /v3/sessions` using a stable key such as `"thread-" + threadId` and an `agent` slug or ID. Retrying with the same key and settings returns the existing session; the first creation response also returns its scoped `sessionToken` (`agt_tok_...`).
+2. **Load chat history** from `GET /v3/sessions/:idOrKey/history?before=latest&limit=50`.
+3. **Send messages** through your server (`POST /v3/sessions/:idOrKey/messages` or `/runs` with `wait: false`, an `idempotencyKey`, and optional `actor` and `spendLimitUsd`).
+4. **Stream live events** from `GET /v3/sessions/:idOrKey/events?after=<cursor>&follow=1` with `Accept: text/event-stream`.
+5. **Answer pending approvals or questions** through your server via `POST /v3/sessions/:idOrKey/inputs/:inputId`.
 
 <Warning>
-Use a server-side proxy for browser requests whenever you set `actor` on runs or respond to signed MCP tool approvals (`auth: { type: "runtime" }`). Those operations require your tenant API key (`cr_live_...`), which must never be exposed to browsers. Scoped agent tokens (`agt_tok_...`) can read history, stream events, start non-actor runs, and answer standard `ask_human` / `requiresApproval` inputs for that single agent, and cannot delete the agent or modify its configuration.
+Use a server-side proxy for browser requests whenever you set `actor` on runs or respond to signed MCP tool approvals (`auth: { type: "runtime" }`). Those operations require your tenant API key (`cr_live_...`), which must never be exposed to browsers. Scoped session tokens (`agt_tok_...`) can read history, stream events, start non-actor runs, and answer standard `ask_human` / `requiresApproval` inputs for that single session, and cannot delete the session or modify its configuration.
 </Warning>
 
 ## 1. Server routes
 
-Below is a minimal backend (Next.js App Router, Cloudflare Worker, or Express) using `@camelai/run` for mutations and proxying SSE cleanly to the browser:
+Below is a minimal backend (Next.js App Router, Cloudflare Worker, or Express) using `@camelai/run` for mutations and proxying SSE to the browser. The published `@camelai/run` SDK (`2.0.1`) calls the v2 API for now, where `client.agents.upsert` and `agent` handles operate on sessions (in v2 paths a session is called an agent). If you call REST directly without the SDK, use the `/v3/sessions/*` endpoints in the architecture steps above.
 
 ```ts server/chat-routes.ts
 import { CamelRun } from "@camelai/run";
@@ -122,9 +122,9 @@ export async function answerInput(
 }
 ```
 
-### Direct browser streaming with a scoped agent token
+### Direct browser streaming with a scoped session token
 
-If your app does not need server-enforced `actor` claims or signed MCP tool approvals, your backend can hand the browser the agent's scoped token (`agent.agentToken`) and let the browser open `EventSource` directly using the `?token=` query parameter supported on `/v2/agents/:idOrKey/events` and `/v2/agents/:idOrKey/ws`:
+If your app does not need server-enforced `actor` claims or signed MCP tool approvals, your backend can hand the browser the session's scoped token (`sessionToken` in v3, `agent.agentToken` in the v2 SDK) and let the browser open `EventSource` directly. This direct `?token=` query parameter and WebSocket streaming stay on v2 endpoints for now (`/v2/agents/:idOrKey/events` and `/v2/agents/:idOrKey/ws`):
 
 ```ts
 const es = new EventSource(
@@ -134,7 +134,7 @@ const es = new EventSource(
 
 ## 2. Browser client
 
-Subscribe to the SSE endpoint using standard `EventSource`. Each SSE frame includes `id: <seq>`, `event: <type>`, and `data: <JSON AgentEventRecord>`. Reconnecting with `Last-Event-ID` or `?after=<lastSeq>` replays missed events without gaps.
+Subscribe to the SSE endpoint using standard `EventSource`. Each SSE frame includes `id: <seq>`, `event: <type>`, and `data: <JSON event record>`. Reconnecting with `Last-Event-ID` or `?after=<lastSeq>` replays missed events without gaps.
 
 ```tsx components/ThreadChat.tsx
 import { useEffect, useRef, useState } from "react";
@@ -259,7 +259,7 @@ export function ThreadChat({ threadId }: { threadId: string }) {
 
 ## Handling reconnects and active runs
 
-- **Initial cursor**: If you only want new events after loading history, query `GET /v2/agents/:idOrKey/events?after=latest` (without `Accept: text/event-stream`) to get `{ events: [], nextAfter }`, then connect SSE with `?after=<nextAfter>&follow=1`.
-- **In-flight state**: Call `GET /v2/agents/:idOrKey/runs` on page load to get `{ cursor, activeRunId, runs }` and `GET /v2/agents/:idOrKey/inputs` to show any pending approvals or questions from an earlier session.
-- **Attachments**: Upload user files to the agent's CamelFS repo first via `POST /v2/repos/:repoId/write`, then pass `files: [{ path, commit, contentType }]` in `POST /v2/agents/:idOrKey/runs`. See [Files and CamelFS](/camelrun/files).
-- **Aborting a reply**: Wire a Stop button to `POST /v2/agents/:idOrKey/abort` (`agent.abort()`).
+- **Initial cursor**: If you only want new events after loading history, query `GET /v3/sessions/:idOrKey/events?after=latest` (without `Accept: text/event-stream`) to get `nextAfter`, then connect SSE with `?after=<nextAfter>&follow=1` (SSE does not accept `after=latest`).
+- **In-flight state**: Call `GET /v3/sessions/:idOrKey/runs` on page load to read open and recent `runs`, and `GET /v3/sessions/:idOrKey/inputs` to show any pending approvals or questions from an earlier run.
+- **Attachments**: Upload files to the session's `camelFS` repo first via `POST /v2/repos/:repoId/write` (this repository endpoint is v2 for now), then pass `files: [{ path, commit, contentType }]` in `POST /v3/sessions/:idOrKey/messages` (or `/runs`). See [Files and CamelFS](/camelrun/files).
+- **Aborting a reply**: Wire a Stop button to `POST /v3/sessions/:idOrKey/abort` (or `agent.abort()` in the v2 SDK).
