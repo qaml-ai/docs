@@ -15,7 +15,7 @@ A channel lets people talk to camelRun agents from **Telegram**, **Slack**, or *
 | `email` | Nothing (an address is generated for you, or pick one in `settings.address`) | Cloudflare Email Routing to camelRun | An email thread |
 | `http` | Optionally `scope`, `secret`, `outboundUrl`, and `webhookSettings` | Your server POSTs to `/v2/channels/:id/inbound` | A `threadId`, or one session per person with `scope: "user"` |
 
-Manage channels through `/v2/channels`, the TypeScript SDK (`client.channels`), or the **Channels** page in [run.camelai.com/console](https://run.camelai.com/console). All management routes accept a tenant API key (`Authorization: Bearer cr_live_...`) or `X-Admin-Key` with `X-Tenant-Id`.
+Manage channels through `/v2/channels`, the TypeScript SDK (`client.channels`), or **Integrations → Channels** in [run.camelai.com/console](https://run.camelai.com/console). All management routes accept a tenant API key (`Authorization: Bearer cr_live_...`) or `X-Admin-Key` with `X-Tenant-Id`.
 
 <Note>
 Channel endpoints stay on the v2 API (`/v2/channels`) for now, and the TypeScript SDK (`@camelai/run`) calls those v2 endpoints. In v2 paths and payloads, an agent is called a `definition` and a session is called an `agent` (for example `agentConfig`, `agentId`, `agentKey`, and `/v2/agents/:idOrKey`).
