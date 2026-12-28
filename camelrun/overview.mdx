@@ -65,7 +65,7 @@ client.close();
 | **Per-session MCP (v2)** | `https://run.camelai.com/v2/agents/:idOrKey/mcp` |
 | **Health check (v2)** | `GET /v2/health` |
 | **JWKS (runtime tool auth, v2)** | `GET /v2/.well-known/jwks.json` |
-| **Default model** | `azure/gpt-6.1-terra` (`azure/gpt-6-luna` on `$1.00` starter trial credit) |
+| **Default model** | Your team's default, otherwise `azure/gpt-6-luna` |
 | **TypeScript SDK** | `@camelai/run` (`2.0.1`, zero dependencies; calls the v2 API) |
 
 Endpoints without a v3 equivalent (such as `camelFS` repositories, channels, voice, images, provider keys, WebSockets, health, and JWKS) stay on `/v2` for now. In v2 paths a session is called an agent.
@@ -95,7 +95,7 @@ Endpoints without a v3 equivalent (such as `camelFS` repositories, channels, voi
     Run one-shot prompts at `POST /v3/runs` or classify inputs into calibrated probabilities with `POST /v2/decisions` (v2 endpoint).
   </Card>
   <Card title="Channels, voice, media, and webhooks" icon="radio" href="/camelrun/channels">
-    Connect Telegram, Slack, email, and HTTP channels to scoped sessions, run realtime voice calls and sessions, render SVGs, and verify signed webhooks.
+    Connect Telegram, Slack, email, and HTTP channels to scoped sessions, run realtime voice calls, render SVGs, and verify signed webhooks.
   </Card>
 </CardGroup>
 

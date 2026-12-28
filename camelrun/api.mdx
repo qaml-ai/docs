@@ -297,23 +297,19 @@ These endpoints are v2 for now because v3 does not expose them yet. They operate
 | --- | --- | --- |
 | `POST /v2/decisions` | Team | Calibrated classification (`{ input, choices, instructions?, model? }`) -> `{ choice, confidence, scores, costUsd }` |
 
-### Voice calls and voice sessions (`/v2/voice/*`)
+### Voice calls (`/v2/voice/*`)
 
 | Method and path | Auth | Description |
 | --- | --- | --- |
-| `POST /v2/voice/calls` | Team or Session | Start a managed OpenAI or ElevenLabs voice call -> `201` with `connect` |
+| `POST /v2/voice/calls` | Team or Session | Start a [voice call](/camelrun/voice-calls) with an existing session ID. OpenAI requires a WebRTC offer. Returns `201` with `connect`. |
 | `GET /v2/voice/calls` | Team | List calls (`?state=live\|ended&limit=50`) -> `{ calls, next }` |
 | `GET /v2/voice/calls/:id` | Team or Session | Get call details |
 | `PATCH /v2/voice/calls/:id` | Team or Session | Update `speakers` or `metadata` |
-| `POST /v2/voice/calls/:id/transcript` | Team or Session | Record a transcript utterance (`202`) |
+| `POST /v2/voice/calls/:id/transcript` | Team or Session | Record an ElevenLabs transcript utterance (`202`) |
 | `POST /v2/voice/calls/:id/end` | Team or Session | End a call (`{ reason? }`) |
 | `DELETE /v2/voice/calls/:id` | Team or Session | End a call |
 | `POST /v2/voice/providers/elevenlabs/post-call` | ElevenLabs HMAC | ElevenLabs post-call callback |
 | `POST /v2/voice/providers/elevenlabs/tools/:tool` | Tool secret | ElevenLabs tool bridge (`ask_agent` or `stay_silent`) |
-| `POST /v2/voice/sessions` | Team or Session | Create a realtime voice session for a camelRun session (`{ agentIdOrKey, provider?, voice?, instructions? }`) |
-| `GET /v2/voice/sessions/:id` | Team or Session | Get voice session info |
-| `POST /v2/voice/sessions/:id/tool` | Team or Session | Execute a session tool from a voice session (`{ name, args?, callId? }`) |
-| `GET /v2/voice/sessions/:id/ws` | Team or Session (or `?token=`) | WebSocket bridge for voice session tool execution |
 
 ### Channels and media
 
@@ -328,10 +324,10 @@ These endpoints are v2 for now because v3 does not expose them yet. They operate
 | `GET /v2/channels/:id/events` | Team | 14-day channel event log (`?limit=&before=`) and `undelivered` parts (never message bodies) |
 | `POST /v2/channels/:id/test` | Team | Run the channel's agent on a private test conversation (`{ text }`) -> `{ agentKey, agentId, runId, status, reply, ms }` |
 | `POST /v2/channels/:id/inbound` | Platform signature, Team, or Channel HMAC | Platform webhook URL for Telegram/Slack (`200`), or inbound HTTP message endpoint (`202` JSON or `?stream=1` SSE; legacy `POST /channels/webhook/:id` returns `202` async; email refuses HTTP) |
-| `POST /v2/transcriptions` | Team | Speech-to-text (multipart `file` or JSON `audioBase64`) |
-| `POST /v2/speech` | Team | Text-to-speech (`{ input, voice?, model?, format? }`) -> audio bytes + `X-Media-Id` |
+| `POST /v2/transcriptions` | Team | [Transcribe a file](/camelrun/voice) (multipart `file` or JSON `audioBase64`). Returns text, language, model, duration, cost, and ID. |
+| `POST /v2/speech` | Team | [Synthesize speech](/camelrun/voice) (`{ input, voice?, model?, format? }`). Returns bytes, `X-Media-Id`, and `X-Cost-Usd`. OpenAI retires these speech models on January 6, 2027. |
 | `GET /v2/voices/search` | Team | Search voices (`?provider=elevenlabs\|openai\|grok\|gemini&q=&category=&limit=10`) |
-| `POST /v2/images` | Team | Generate image (`{ prompt, model?, size? }`) -> `{ id, url, contentType, sizeBytes, costUsd }` |
+| `POST /v2/images` | Team | [Generate or edit an image](/camelrun/images) (`{ prompt, model?, size?, quality?, background?, images? }`). Returns `{ id, url, contentType, sizeBytes, costUsd }`. |
 | `POST /v2/images/render` | Team | Render SVG to PNG (`{ svg, files?, format?: "png" }`) -> `{ contentType, width, height, data }` |
 | `GET /v2/images/:id` | Optional Team | Fetch stored image bytes |
 | `POST /v2/moderations/images` | Team | Moderate raw `image/jpeg` or `image/png` (up to 5 MiB) |

@@ -99,11 +99,11 @@ Every individual session is also its own MCP server at `https://run.camelai.com/
 
 ## 4. Choose a model
 
-When you omit `model` (or pass `camelrun/default`), camelRun runs the production default **`azure/gpt-6.1-terra`** (or **`azure/gpt-6-luna`** while spending the `$1.00` starter trial credit). `GET /v3/models` lists usable models for your account by default:
+If you omit `model` or pass `camelrun/default`, camelRun uses your team's default. The hosted default is `azure/gpt-6-luna`. Check `defaultModel` and the models available to your team with `GET /v3/models`.
 
 ```bash
 curl -sfS "https://run.camelai.com/v3/models" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq -r '.models[].id'
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq '{defaultModel, models: [.models[].id]}'
 ```
 
 To use your own OpenAI, Anthropic, Gemini, OpenRouter, Azure, or custom provider key, store it once with `PUT /v2/providers/:provider` (this endpoint is v2 for now). See [Models and keys](/camelrun/models-and-keys).

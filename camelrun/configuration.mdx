@@ -15,7 +15,7 @@ Configured in `v2/worker/wrangler.production.jsonc` (or your own Wrangler config
 | Binding | Type | Purpose |
 | --- | --- | --- |
 | `TENANT_DO` | Durable Object (`TenantDO`, SQLite) | Per-tenant store for API keys, sealed provider keys, credit ledger, usage, agents, skills, session index, repos, channels, webhooks, and rate buckets |
-| `AGENT_DO` | Durable Object (`AgentDO`, SQLite) | Per-session store for config, messages, compactions, runs, events, inputs, schedules, workflows, and realtime voice sessions |
+| `AGENT_DO` | Durable Object (`AgentDO`, SQLite) | Per-session store for config, messages, compactions, runs, events, inputs, schedules, and workflows |
 | `CAMELFS_LINEAGE_DO` | Durable Object (`CamelfsLineageDO`, SQLite) | Content-addressed `camelFS` commits and trees with R2 blob outbox |
 | `CAMELFS_CONTAINER_DO` | Durable Object + Container (`CamelfsContainerDO`, SQLite) | Manages each session's Linux container (`v2/camelfsd/Dockerfile.cf-container`, Node 24, Python 3, git, ripgrep) for `bash` execution at `/workspace` |
 | `CODEMODE_SANDBOX` | Cross-script Durable Object (`CodemodeSandbox`) | QuickJS sandbox for `builtins: ["codemode"]` (`v2/codemode-sandbox`) |
@@ -57,7 +57,7 @@ Store secrets with `wrangler secret put` or `--secrets-file` (kept outside versi
 
 | Variable | Description |
 | --- | --- |
-| `DEFAULT_MODEL` | Default model ID when an agent, session, or run omits `model` or passes `camelrun/default` (code fallback: `azure/gpt-6.1-terra`) |
+| `DEFAULT_MODEL` | Default model ID when an agent, session, or run omits `model` or passes `camelrun/default` (defaults to `azure/gpt-6-luna`) |
 | `AZURE_OPENAI_SOL_ENDPOINT` / `AZURE_OPENAI_SOL_API_KEY` | Azure OpenAI endpoint and key serving `azure/gpt-6.1-terra` and `azure/gpt-6.2-sol` |
 | `AZURE_OPENAI_LUNA_ENDPOINT` / `AZURE_OPENAI_LUNA_API_KEY` | Azure OpenAI endpoint and key serving `azure/gpt-6-luna` |
 | `OPENAI_API_KEY` | Platform OpenAI API key (models, transcription, speech, images, moderation, realtime voice) |
@@ -69,7 +69,8 @@ Store secrets with `wrangler secret put` or `--secrets-file` (kept outside versi
 | `EXA_API_KEY` / `BRAVE_SEARCH_API_KEY` / `PARALLEL_API_KEY` | Platform keys for direct `web_search` providers |
 | `BROWSER_DEFAULT_ENGINE` | Default `browser` engine (`"kitesurf"` by default, or `"chromium"`) |
 | `ELEVENLABS_API_KEY` | Platform ElevenLabs API key (voice search and realtime calls) |
-| `VOICE_OPENAI_BASE_URL` / `VOICE_ELEVENLABS_BASE_URL` | Optional base URL overrides for realtime voice providers |
+| `AZURE_OPENAI_REALTIME_ENDPOINT` / `AZURE_OPENAI_REALTIME_API_KEY` | Dedicated Azure Realtime deployment for [voice calls](/camelrun/voice-calls). Check model availability in your deployment region. |
+| `AZURE_OPENAI_REALTIME_MODELS` | Comma-separated models on that deployment. Defaults to `gpt-realtime-2.1`. |
 | `VOICE_PUBLIC_URL` | Public base URL used for ElevenLabs callback URLs (and default fallback for `CHANNEL_PUBLIC_URL`) |
 | `AGENT_VOICE_SESSIONS_PER_TENANT` | Maximum concurrent active voice calls per tenant (default `50`) |
 | `CHANNEL_EMAIL_DOMAIN` | Comma-separated mail domains that email channels receive mail on via Cloudflare Email Routing (new addresses use the first domain). Required alongside the `CHANNEL_EMAIL` binding to create email channels. |

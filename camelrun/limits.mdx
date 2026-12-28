@@ -82,11 +82,10 @@ Voice endpoints (`/v2/voice/*` and `GET /v2/voices/search`) are v2 for now.
 | Limit | Value |
 | --- | --- |
 | Active voice calls per team | `50` (configurable via `AGENT_VOICE_SESSIONS_PER_TENANT`) |
-| Voice call `maxMinutes` | Default `240`, allowed `1..720` |
+| Voice call `maxMinutes` | Default `30`. OpenAI accepts `1..720`. ElevenLabs caps calls at `30`. |
 | Voice call `instructions` | `8,000` characters |
 | Voice call `sdp` offer | `64` KiB |
 | Voice call `metadata` | `4` KiB serialized JSON |
 | Voice call `speakers` | `50` entries, max `40` characters per display name |
 | Voice transcript utterance `text` | `4,000` characters (`seconds` `0..600`) |
-| Voice session TTL (`/v2/voice/sessions`) | `15` minutes |
 | Voice search `limit` (`GET /v2/voices/search`) | `1..50` (default `10`) |

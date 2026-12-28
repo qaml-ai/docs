@@ -1,49 +1,51 @@
 ---
-title: 'Voice calls and realtime voice sessions (camelRun v2 API)'
-sidebarTitle: 'Voice calls and sessions'
-description: 'Run realtime OpenAI and ElevenLabs voice calls (/v2/voice/calls) and realtime voice sessions (/v2/voice/sessions) bridged to camelRun sessions.'
+title: 'Realtime voice calls (camelRun v2 API)'
+sidebarTitle: 'Voice calls'
+description: 'Start a live call with OpenAI Realtime or ElevenLabs using POST /v2/voice/calls and connect it to an existing camelRun session.'
 ---
 
 [View as Markdown](https://camelai.com/docs/camelrun/voice-calls.md)
 
-camelRun provides two realtime voice interfaces on the v2 API, backed by **OpenAI Realtime** and **ElevenLabs**:
+Use `POST /v2/voice/calls` for a live conversation with an existing camelRun session. OpenAI uses WebRTC and ElevenLabs returns a signed conversation URL. For recorded files, see [Voice and audio](/camelrun/voice).
 
-1. **Managed voice calls (`/v2/voice/calls`)**: Durable call lifecycle with WebRTC SDP negotiation (OpenAI) or signed conversation URLs (ElevenLabs), speaker mapping, transcript ingestion, automatic metering, and voice webhooks.
-2. **Realtime voice sessions (`/v2/voice/sessions`)**: Lightweight realtime session broker tied to a camelRun session, with an HTTP and WebSocket tool bridge back to that session's tools.
+## Choose an OpenAI model and voice
 
-<Note>
-Voice endpoints stay on the v2 API for now, and the TypeScript SDK (`@camelai/run`) calls these v2 routes. In v2 paths and request fields, a camelRun session is called an `agent` (for example `agent`, `agentId`, and `agentIdOrKey`).
-</Note>
+The default is `gpt-realtime-2.1` with `alloy`. To use [OpenAI's recommended model for new voice integrations](https://developers.openai.com/api/docs/guides/text-to-speech), pass `gpt-realtime-2.1-mini` when creating the call. A live conversation can change the wording of a script. It does not return an MP3 file.
 
-## Managed voice calls (`/v2/voice/calls`)
+Supported voices are `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, and `cedar`. If you used `fable`, `nova`, or `onyx` for speech files, choose a new voice. An unsupported voice returns `400 realtime_voice`.
 
-### Start a voice call (`POST /v2/voice/calls`)
+Before switching, check Realtime access, [regional availability and data retention](https://developers.openai.com/api/docs/guides/data-residency), and [call pricing](/camelrun/pricing). A custom OpenAI base URL for file requests does not configure the Realtime connection.
 
-Create a call linked to an existing session (`agt_...`). This endpoint is v2 for now, so the session ID is passed in the `agent` field:
+## Start a voice call (`POST /v2/voice/calls`)
+
+Run this example on your server with a team API key. Set `SESSION_ID` to an existing session ID (`agt_...`) and save your WebRTC client's SDP offer as `offer.sdp`. The v2 request uses `agent` for the session ID. This example uses `jq` to preserve the offer's line breaks.
 
 ```bash
-curl -s -X POST "https://run.camelai.com/v2/voice/calls" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "agent": "agt_0123456789abcdef",
-    "provider": "openai",
-    "voice": "alloy",
-    "subject": "user-42",
-    "instructions": "Answer concisely and use tools for account actions.",
-    "maxMinutes": 60,
-    "speakers": { "user-42": "Alice" },
-    "sdp": "v=0\r\n..."
-  }'
+jq -n --arg session "$SESSION_ID" --rawfile offer offer.sdp \
+  '{
+    agent: $session,
+    provider: "openai",
+    model: "gpt-realtime-2.1-mini",
+    voice: "alloy",
+    subject: "user-42",
+    instructions: "Answer concisely and use tools for account actions.",
+    sdp: $offer
+  }' |
+  curl -fsS "https://run.camelai.com/v2/voice/calls" \
+    -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+    -H "Content-Type: application/json" \
+    --data-binary @-
 ```
 
-Request fields:
+On success, use `connect.sdpAnswer` as your WebRTC client's remote answer. Keep the returned call `id` (`vc_...`) to check its status or end the call.
+
+### Request fields
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `agent` | `string` | Yes | Session ID (`agt_...`) |
 | `provider` | `"openai" \| "elevenlabs"` | Yes | Realtime voice provider |
-| `subject` | `string` | Yes | Caller or person identifier (1 to 200 chars) |
+| `subject` | `string` | Team key only | Required with a team key (1 to 200 characters). Omit with a session token. |
 | `sdp` | `string` | OpenAI only | WebRTC SDP offer (up to 64 KiB) |
 | `model` | `string` | No | Provider realtime model override |
 | `voice` | `string` | No | Voice ID or name (defaults to `alloy` for OpenAI) |
@@ -51,67 +53,35 @@ Request fields:
 | `language` | `string` | No | BCP-47 language code (for example `en`, `en-US`) |
 | `bucket` | `string` | No | Optional billing/context bucket tag |
 | `context` | `object` | No | Optional context object attached to call events |
-| `keyScope` | `string` | No | Optional provider key scope (1 to 100 chars) |
-| `maxMinutes` | `number` | No | Call duration limit (`1..720`, default `240`) |
+| `keyScope` | `string` | No | OpenAI key scope (1 to 100 characters). Omit with a session token. |
+| `maxMinutes` | `number` | No | Defaults to 30 minutes. OpenAI accepts 1 to 720 minutes. ElevenLabs caps calls at 30 minutes. |
 | `metadata` | `object` | No | Custom JSON metadata (up to 4 KiB serialized) |
 | `speakers` | `Record<string, string>` | No | Map of up to 50 speaker IDs to display names (max 40 chars each) |
 | `interruptResponse` | `boolean` | No | Whether caller speech interrupts an active reply |
 
-Returns `201` with the `VoiceCall` object plus `connect`:
+### Response
 
-- For **OpenAI**: `connect: { sdpAnswer: "..." }`
-- For **ElevenLabs**: `connect: { signedUrl: "...", conversationId: "..." }`
+A successful request returns `201` with the call details and connection information.
 
-### Manage active calls
+- OpenAI returns `connect.sdpAnswer`.
+- ElevenLabs returns `connect.signedUrl` and `connect.conversationId`.
+
+## Manage active calls
 
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /v2/voice/calls?state=live\|ended&limit=50` | List calls for your tenant (`limit` 1 to 100, requires tenant key) |
 | `GET /v2/voice/calls/:id` | Fetch call status, `turns`, `asks`, `audioSeconds`, `costUsd`, `metadata`, `speakers` |
 | `PATCH /v2/voice/calls/:id` | Update `speakers` and/or `metadata` on a call |
-| `POST /v2/voice/calls/:id/transcript` | Append a transcript utterance (`{ speaker, text, seconds?, startedAt?, endedAt? }`), returns `202` |
+| `POST /v2/voice/calls/:id/transcript` | Append an ElevenLabs utterance (`{ speaker, text, seconds?, startedAt?, endedAt? }`). OpenAI supplies its own transcripts and returns `409 voice_transcript_sideband` on manual writes. |
 | `POST /v2/voice/calls/:id/end` | End a call with optional `{ reason }` |
 | `DELETE /v2/voice/calls/:id` | End a call (with reason `"requested"`) |
 
 Voice calls emit signed webhooks (`voice.session.started`, `voice.utterance`, `voice.agent.replied`, `voice.session.ended`, and `usage.recorded`). See [Webhooks](/camelrun/webhooks).
 
-### ElevenLabs provider callbacks
+## ElevenLabs provider callbacks
 
-camelRun exposes signed callback routes used by ElevenLabs voice agents:
+ElevenLabs calls require platform access and have a [30-minute limit](/camelrun/limits). ElevenLabs uses these callbacks to send call events and invoke tools.
 
 - `POST /v2/voice/providers/elevenlabs/post-call` (verifies `ElevenLabs-Signature`)
 - `POST /v2/voice/providers/elevenlabs/tools/:tool` (`ask_agent` or `stay_silent`, authenticated with `X-Voice-Tool-Secret`)
-
-## Realtime voice sessions (`/v2/voice/sessions`)
-
-For direct browser or app clients that want an ephemeral provider credential and a tool bridge into a session's configured tools, use `/v2/voice/sessions`. This endpoint is v2 for now, and the TypeScript SDK calls it on v2 (`agentIdOrKey` identifies a camelRun session):
-
-```ts
-const session = await client.voice.createSession({
-  agentIdOrKey: "support-agent",
-  provider: "openai", // or "elevenlabs"
-  voice: "alloy",
-});
-// { sessionId: "vs_...", provider, voice, agentId, clientSecret, wsUrl, expiresAt }
-
-// Execute an agent tool from the voice session
-const toolOut = await client.voice.invokeTool(session.sessionId, {
-  name: "lookupOrder",
-  args: { orderId: "ORD-42" },
-});
-```
-
-Voice session routes:
-
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /v2/voice/sessions` | Create a 15-minute realtime voice session for `{ agentIdOrKey, provider?, voice?, instructions? }` (`agentIdOrKey` is the camelRun session ID or key) |
-| `GET /v2/voice/sessions/:id` | Inspect an active realtime voice session |
-| `POST /v2/voice/sessions/:id/tool` | Invoke one of the session's tools (`{ name, args?, callId? }`) |
-| `GET /v2/voice/sessions/:id/ws` | WebSocket tool bridge (accepts `Authorization: Bearer ...` or `?token=...`; send `{ type: "tool_call", callId, name, args }`, receive `{ type: "tool_result", ... }`) |
-
-## Limits
-
-- Up to **50 concurrent active voice calls** per tenant (configurable via `AGENT_VOICE_SESSIONS_PER_TENANT`).
-- Maximum call duration: **720 minutes** (default 240 minutes).
-- Metadata: up to **4 KiB** JSON; speakers: up to **50** entries (40 chars max per display name); SDP: up to **64 KiB**.
