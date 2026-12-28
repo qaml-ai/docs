@@ -45,7 +45,7 @@ Query parameters for `GET /v3/models`:
 
 | Alias | Resolves to |
 | --- | --- |
-| `camelrun/default` | `azure/gpt-6.1-terra` (or your configured default model; accounts on the `$1.00` starter trial credit use `azure/gpt-6-luna` until they add paid credit or BYOK) |
+| `camelrun/default` | Your team's configured default, otherwise `azure/gpt-6-luna` on hosted camelRun. Check `defaultModel` in `GET /v3/models`. |
 | `camelrun/fast` | `openrouter/meta/muse-ember` |
 | `camelrun/strong` | `openrouter/google/gemini-4-carbon` |
 | `muse-ember` | `openrouter/meta/muse-ember` |
@@ -72,7 +72,7 @@ curl -s -X PUT "https://run.camelai.com/v2/providers/openai" \
   -d '{
     "apiKey": "sk-...",
     "baseUrl": "https://api.openai.com/v1",
-    "modelAliases": { "fast": "gpt-4.1-mini" }
+    "modelAliases": { "fast": "gpt-6-luna" }
   }'
 
 # List configured providers (never returns plaintext secrets)
@@ -124,20 +124,24 @@ To change a session's model or spend limit without racing against an active turn
 
 ### Update model while idle (`PATCH /v3/sessions/{session}/model`)
 
-Also available on hosted `/v3/mcp` as `update_session_model`:
+This example uses `jq` to check model availability and read the session's stored `model` for `expectedModel`. Replace `support-42` with your session key. If the session uses a key scope, add `?keyScope=your-scope` to the model lookup. Omitting `keyScope` in the update keeps the session's existing scope.
 
 ```bash
-curl -s -X PATCH "https://run.camelai.com/v3/sessions/support-42/model" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "anthropic/claude-sonnet-4-0",
-    "expectedModel": "azure/gpt-6.1-terra",
-    "keyScope": null
-  }'
+MODEL=$(curl -fsS "https://run.camelai.com/v3/models/anthropic%2Fclaude-sonnet-5-5" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq -er 'select(.available) | .id') &&
+CURRENT=$(curl -fsS "https://run.camelai.com/v3/sessions/support-42" \
+  -H "Authorization: Bearer $CAMELRUN_API_KEY" | jq -er '.model') &&
+jq -n --arg model "$MODEL" --arg current "$CURRENT" \
+  '{model: $model, expectedModel: $current}' |
+  curl -fsS -X PATCH "https://run.camelai.com/v3/sessions/support-42/model" \
+    -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+    -H "Content-Type: application/json" \
+    --data-binary @-
 ```
 
-Returns `{ "model": "anthropic/claude-sonnet-4-0", "changed": true }`. Returns `409 model_changed` if the session's current model does not match `expectedModel`, or `409` (`agent_busy`) if any run is `queued`, `running`, or `input_required`.
+When the model changes, the response includes `{ "model": "anthropic/claude-sonnet-5-5", "changed": true }`. On `409 model_changed`, read the session again and check the new value before retrying. On `409 session_busy`, wait for the session to become idle. On hosted `/v3/mcp`, use `update_session_model`.
+
+Anthropic [retired Claude Sonnet 4](https://platform.claude.com/docs/en/about-claude/model-deprecations) on June 15, 2026. If you explicitly request a retired model, camelRun returns `400 model_retired`. Check `error.replacement` and verify availability before using that ID.
 
 To find sessions of an agent whose model differs from the agent's current default, query `GET /v3/sessions?agent=help&modelDiffers=true` (or `list_sessions` on `/v3/mcp`). Collect all pages before changing models, since updates remove matched sessions from the filter and can shift cursors, and pass each session's stored `model` as `expectedModel`.
 
@@ -155,6 +159,6 @@ curl -s -X PATCH "https://run.camelai.com/v3/sessions/support-42/spend-limit" \
   }'
 ```
 
-Returns `{ "spendLimitUsd": 20, "changed": true }`. Returns `409 spend_limit_changed` on mismatch or `409` (`agent_busy`) if the session has active or pending work.
+Returns `{ "spendLimitUsd": 20, "changed": true }`. Returns `409 spend_limit_changed` on mismatch or `409 session_busy` if the session has active or pending work.
 
 For per-run spending caps (`spendLimitUsd` on `POST /v3/sessions/{session}/runs`, which requires `whileRunning: "queue"`), see [Pricing and billing](/camelrun/pricing#spend-limits).

@@ -12,15 +12,16 @@ These image and moderation endpoints are v2 for now.
 
 ## Generate and retrieve images
 
-`POST /v2/images` generates an image (using `gpt-image-1` by default, with your tenant OpenAI key or the platform key), stores it, settles usage, and returns its ID and URL:
+Send a `prompt` to `POST /v2/images`. If you omit `model` and `size`, camelRun uses `gpt-image-2.5-flare` at `1024x1024`. The response contains `id`, `url`, `contentType`, `sizeBytes`, and `costUsd`. Use the ID to fetch the image bytes.
+
+The examples use the [TypeScript SDK](/camelrun/sdks) and the v2 REST API. Both use your team's OpenAI key if configured, otherwise platform credit. If you use your own key, check that your project and [region](https://developers.openai.com/api/docs/guides/data-residency) support the model and operation.
 
 ```ts
 const generated = await client.media.generateImage({
   prompt: "A watercolor camel crossing desert dunes at dawn",
-  model: "gpt-image-1",
   size: "1024x1024",
 });
-// { id: "img_...", url: "/v2/images/img_...", contentType: "image/png", sizeBytes: ..., costUsd: 0.04 }
+console.log(generated.id, generated.url, generated.costUsd);
 
 const fetched = await client.media.getImage(generated.id);
 // fetched.data is a Uint8Array of the image bytes
@@ -28,22 +29,37 @@ const fetched = await client.media.getImage(generated.id);
 
 ### Over REST
 
+This example uses `jq` to read the image ID from the JSON response.
+
 ```bash
-curl -s -X POST "https://run.camelai.com/v2/images" \
+IMAGE_ID=$(curl -fsS "https://run.camelai.com/v2/images" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "prompt": "A watercolor camel crossing desert dunes at dawn",
     "size": "1024x1024"
-  }'
-
-# Download the image bytes
-curl -s "https://run.camelai.com/v2/images/$IMAGE_ID" \
-  -H "Authorization: Bearer $CAMELRUN_API_KEY" \
-  -o camel.png
+  }' | jq -er '.id') &&
+  curl -fsS "https://run.camelai.com/v2/images/$IMAGE_ID" -o camel.png
 ```
 
-`GET /v2/images/:id` returns the raw image bytes with `Cache-Control: public, max-age=31536000, immutable`. If an `Authorization` header is sent, camelRun verifies the image belongs to that tenant (`403 forbidden` otherwise).
+Generated images are public to anyone with the URL. `GET /v2/images/:id` returns the bytes with `Cache-Control: public, max-age=31536000, immutable`. If you send an `Authorization` header, camelRun checks ownership and returns `403 forbidden` for another team's image.
+
+### Edit an image
+
+Send the same JSON request with an `images` array of up to four references (20 MiB total after decoding). For each reference, use an image ID from your team or base64 `data` with a `mediaType`. You can also set `quality` and `background` when the model supports them.
+
+```bash
+jq -n --arg id "$IMAGE_ID" \
+  '{prompt: "Add a blue saddle", images: [{mediaId: $id}]}' |
+  curl -fsS "https://run.camelai.com/v2/images" \
+    -H "Authorization: Bearer $CAMELRUN_API_KEY" \
+    -H "Content-Type: application/json" \
+    --data-binary @-
+```
+
+The [price](/camelrun/pricing) depends on text input, image input, and image output tokens. Once the provider reports usage, you pay for that generation even if delivery fails. Retrying creates a new image and a new charge.
+
+If an older example specifies a [retired OpenAI image model](https://developers.openai.com/api/docs/deprecations), remove the `model` field. Generation and editing both return `400 image_model_unsupported` for retired IDs, including on your own key.
 
 ## Render SVG cards to PNG (`POST /v2/images/render`)
 

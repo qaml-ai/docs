@@ -22,7 +22,10 @@ Every run settles usage against your team ledger (`GET /v3/billing`) and usage b
 | **Model tokens (platform keys)** | **Pass-through at provider price** | No markup on direct providers. On OpenRouter, camelRun enforces **Zero Data Retention** (`data_collection: "deny"`) on every request. |
 | **Web search (`web_search`)** | **`$0.00025` to `$0.007`/search** | Cloudflare Web Search with Ceramic (default) `$0.00025`, Cloudflare with Exa `$0.007`, Cloudflare with Linkup `$0.005`, direct Exa `$0.007`, Brave `$0.005`, Parallel `$0.001`. `$0` on your own Exa, Brave, or Parallel key. |
 | **Browser (`browser`)** | **`$0` (Kitesurf) / `$0.09`/browser-hr (Chromium)** | Kitesurf (default engine) is `$0` while in beta. Chromium bills by reported browser time. `$0` on your own CDP browser endpoint. |
-| **Media and voice (v2)** | **Pass-through** | Image generation (`POST /v2/images`, OpenAI `gpt-image-2.5-flare` at `$5`/1M text in, `$8`/1M image in, `$30`/1M image out), transcription (`POST /v2/transcriptions`, `$0.006`/min on `whisper-1`), speech (`POST /v2/speech`, `$15`/1M chars on `gpt-4o-mini-tts` and `tts-1`, `$30`/1M on `tts-1-hd`), and realtime voice calls (`POST /v2/voice/calls`, metered by audio and token usage). SVG rendering (`POST /v2/images/render`) is `$0`. |
+| **[Images](/camelrun/images) (v2)** | **Per million tokens** | `gpt-image-2.5-flare` costs `$5` for text input, `$8` for image input, and `$30` for image output. SVG rendering is free. |
+| **[File transcription](/camelrun/voice) (v2)** | **Per minute of audio** | Check `model`, `durationSeconds`, and `costUsd` in the response. `whisper-1` costs `$0.006`/min until its February 26, 2027 retirement. [OpenAI lists `gpt-transcribe` at `$0.0045`/min](https://developers.openai.com/api/docs/models/gpt-transcribe). |
+| **[Speech files](/camelrun/voice) (v2)** | **Per million input characters** | camelRun charges `$15` for `gpt-4o-mini-tts` and `tts-1`, or `$30` for `tts-1-hd`. OpenAI retires all three on January 6, 2027. |
+| **[Live voice calls](/camelrun/voice-calls) (v2)** | **By provider** | Realtime calls use separate audio, token, or call-duration rates. |
 
 ## Linux container rates
 
@@ -41,7 +44,7 @@ Run usage reports include `vmMs` (active command time), `vmUsd` (container charg
 
 - **Starter trial credit:** Every verified sign-up (Google, GitHub, or email) gets **`$1.00` in free model credit** gated to **`azure/gpt-6-luna`** until you add paid credit or configure your own provider key (BYOK), plus **`$5` in BYOK runtime credit** (`infraCreditUsd`) that covers active session time and Linux container execution when running on your own provider keys.
 - **Buying credit:** Add `$5` to `$1,000` at a time from [run.camelai.com/console/billing](https://run.camelai.com/console/billing) or via `POST /v2/billing/checkout` (this checkout endpoint is v2 for now; a 5.5% payment processing fee applies at checkout).
-- **Default production model:** When you omit `model` (or pass `camelrun/default`), camelRun runs **`azure/gpt-6.1-terra`** (or `azure/gpt-6-luna` on the `$1.00` starter trial credit).
+- If you omit `model` or pass `camelrun/default`, camelRun uses your team's default. Check `defaultModel` in `GET /v3/models`. The hosted default is `azure/gpt-6-luna`.
 
 ## Built-in model catalog rates
 
@@ -49,21 +52,19 @@ Per 1 million tokens when using platform keys (`GET /v3/models` returns the full
 
 | Model ID | Input (per 1M tokens) | Output (per 1M tokens) |
 | --- | --- | --- |
-| `azure/gpt-6.1-terra` (default) | $1.00 ($2.00 above 272K input tokens) | $5.00 ($7.50 above 272K input tokens) |
-| `azure/gpt-6-luna` (starter trial credit) | $0.10 ($0.20 above 272K input tokens) | $0.50 ($0.75 above 272K input tokens) |
+| `azure/gpt-6.1-terra` | $1.00 ($2.00 above 272K input tokens) | $5.00 ($7.50 above 272K input tokens) |
+| `azure/gpt-6-luna` (hosted default and starter trial credit) | $0.10 ($0.20 above 272K input tokens) | $0.50 ($0.75 above 272K input tokens) |
 | `azure/gpt-6.2-sol` | $2.00 ($4.00 above 272K input tokens) | $10.00 ($15.00 above 272K input tokens) |
 | `openrouter/meta/muse-ember` (`camelrun/fast`) | $0.10 | $0.50 |
 | `openrouter/google/gemini-4-carbon` (`camelrun/strong`) | $2.00 | $10.00 |
 | `openrouter/deepseek/deepseek-v4.1-flash` | $0.15 | $0.60 |
 | `anthropic/claude-sonnet-5-5` | $2.00 | $10.00 |
 | `anthropic/claude-haiku-5-5` | $0.10 ($0.50 above 100K input tokens) | $0.50 ($2.50 above 100K input tokens) |
-| `anthropic/claude-sonnet-4-0` | $3.00 | $15.00 |
-| `openai/gpt-5` | $1.25 | $10.00 |
-| `openai/gpt-4.1` | $2.00 | $8.00 |
-| `openai/gpt-4.1-mini` | $0.40 | $1.60 |
+| `openai/gpt-6.2-sol` | $2.00 ($4.00 above 272K input tokens) | $10.00 ($15.00 above 272K input tokens) |
+| `openai/gpt-6-luna` | $0.10 ($0.20 above 272K input tokens) | $0.50 ($0.75 above 272K input tokens) |
 | `gemini/gemini-4-neon` | $3.00 | $15.00 |
-| `gemini/gemini-2.5-pro` | $1.25 ($2.50 above 200K input tokens) | $10.00 ($15.00 above 200K input tokens) |
-| `gemini/gemini-2.5-flash` | $0.30 | $2.50 |
+| `gemini/gemini-3.8-flash` | $0.75 | $3.75 |
+| `gemini/gemini-3.5-flash-lite` | $0.30 | $2.50 |
 
 When you configure your own provider API key (`PUT /v2/providers/:provider` or a key scope, both v2 for now), model tokens cost `$0` from camelRun and are billed directly by your provider. BYOK runs still settle active session time (`$0.05/hr`) and [container execution](#linux-container-rates), drawing from `infraCreditUsd` first before touching `balanceUsd`.
 

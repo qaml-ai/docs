@@ -12,11 +12,11 @@ In camelRun, a parent session can delegate tasks to specialist child sessions us
 
 First, optionally create reusable [agents](/camelrun/agents) for specialist workers, then enable `"delegate"` on the lead session (or on its agent).
 
-The TypeScript SDK (`@camelai/run` 2.x) examples below call v2 endpoints, where an agent is called a `definition` and a session is called an `agent` in code:
+Check [which models your team can use](/camelrun/models-and-keys) before choosing a lead and a reviewer. This example requires access to both models. The published TypeScript SDK (`@camelai/run`) calls v2 endpoints, where `definition` means agent and `agent` means session.
 
 ```ts
 await client.definitions.upsert("code-reviewer", {
-  model: "anthropic/claude-sonnet-4-0",
+  model: "anthropic/claude-sonnet-5-5",
   instructions: "Review diffs for correctness, security, and edge cases. Be concise.",
   builtins: ["files"],
 });

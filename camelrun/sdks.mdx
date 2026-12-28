@@ -61,10 +61,9 @@ const tenant = await CamelRun.createTenant({
 | `client.agents` | `upsert(key, config)`, `get(idOrKey, { tools? })`, `list()`, `delete(idOrKey)` (manages sessions via `/v2/agents`) |
 | `client.runs` | `create<TOutput>({ input, model?, instructions?, outputSchema?, tools?, maxSteps? })` |
 | `client.decisions` | `decide<TChoice>({ input, choices, instructions?, model? })` |
-| `client.voice` | `createSession({ agentIdOrKey, provider, voice? })`, `invokeTool(sessionId, { name, args?, callId? })` |
 | `client.channels` | `create(input)`, `list()`, `get(id)`, `update(id, patch)`, `delete(id)`, `pair(id)`, `events(id, opts?)`, `test(id, text)`, `http(id).send(msg)`, `http(id).stream(msg, opts?)`, `sendInbound(id, payload, headers?)` |
 | `client.webhooks` | `create({ url, events?, secret? })`, `list()`, `delete(id)` |
-| `client.media` | `transcribe(input)`, `speech(input)`, `generateImage(input)`, `getImage(id)` |
+| `client.media` | [`transcribe(input)`, `speech(input)`](/camelrun/voice), [`generateImage(input)`, `getImage(id)`](/camelrun/images). For [live calls](/camelrun/voice-calls), use REST. |
 | `client.images` | `render(svg, { files? })` -> `RenderedImage` |
 
 ## `AgentHandle`

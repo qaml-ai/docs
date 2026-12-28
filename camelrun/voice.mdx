@@ -6,13 +6,13 @@ description: 'Transcribe audio with POST /v2/transcriptions, synthesize speech w
 
 [View as Markdown](https://camelai.com/docs/camelrun/voice.md)
 
-camelRun provides standalone audio endpoints for speech-to-text transcription, text-to-speech synthesis, and searching built-in and ElevenLabs voices. These audio endpoints stay on the v2 API for now (and the TypeScript SDK calls them on v2); all three require a tenant API key (`cr_live_...`).
+Use a team API key (`cr_live_...`) to transcribe recordings, create speech files, or search voices. The [TypeScript SDK](/camelrun/sdks) and REST examples use the v2 API. The file endpoints use your team's OpenAI key if configured, otherwise paid platform credit.
 
-For live bidirectional voice conversations, see [Voice calls and sessions](/camelrun/voice-calls).
+For a live conversation, use [voice calls](/camelrun/voice-calls).
 
 ## Transcribe audio (`POST /v2/transcriptions`)
 
-`POST /v2/transcriptions` accepts either `multipart/form-data` (with a `file` part plus optional `model` and `prompt` fields) or `application/json` (with `audioBase64`, optional `filename`, `model`, `prompt`). It uses `whisper-1` by default with your tenant OpenAI key or the platform key.
+Send a multipart `file` or a JSON body with `audioBase64` and an optional `filename`. You can include a `language` hint such as `en` and a `prompt` with names or terms to recognize. Omit `model` to use the service default. Read `model` in the response to see which model handled the file.
 
 ```ts
 import { readFile } from "node:fs/promises";
@@ -21,35 +21,36 @@ const bytes = await readFile("voicemail.wav");
 const transcript = await client.media.transcribe({
   file: bytes,
   filename: "voicemail.wav",
-  model: "whisper-1",
+  language: "en",
 });
 
-console.log(transcript.text);
+console.log(transcript.text, transcript.model, transcript.durationSeconds);
 ```
 
 ### Over REST
 
 ```bash
-curl -s -X POST "https://run.camelai.com/v2/transcriptions" \
+curl -fsS "https://run.camelai.com/v2/transcriptions" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -F "file=@voicemail.wav" \
-  -F "model=whisper-1"
+  -F "language=en"
 ```
 
-Response:
+The JSON response includes `id`, `text`, `model`, `language`, `durationSeconds`, and `costUsd`. Language can be `null`. You get the transcript without word timestamps or speaker labels.
 
-```json
-{
-  "id": "aud_...",
-  "text": "Hi, can you check on order 42?",
-  "model": "whisper-1",
-  "costUsd": 0.0006
-}
-```
+On platform credit, camelRun uses the reported audio duration to [calculate the charge](/camelrun/pricing). If the provider omits it, the request fails with `502 transcription_duration_unknown`. With your own key, `durationSeconds` can be `null` and your provider bills you directly.
+
+<Note>
+OpenAI [retires `whisper-1` on February 26, 2027](https://developers.openai.com/api/docs/deprecations). If your code sets `model` to `whisper-1`, remove that field. OpenAI recommends [`gpt-transcribe` for files](https://developers.openai.com/api/docs/guides/speech-to-text). It returns JSON without word or segment timestamps.
+</Note>
 
 ## Synthesize speech (`POST /v2/speech`)
 
-`POST /v2/speech` converts text (`input` or `text`) into audio bytes using `gpt-4o-mini-tts` and voice `alloy` by default.
+<Warning>
+OpenAI [shuts down the Speech API models on January 6, 2027](https://developers.openai.com/api/docs/guides/text-to-speech). This includes the default `gpt-4o-mini-tts`, `tts-1`, and `tts-1-hd`. Omitting `model` still uses the same speech service. For live audio, use [`POST /v2/voice/calls`](/camelrun/voice-calls) with WebRTC. `gpt-realtime-2.1-mini` cannot run on `/v2/speech` and may change the words you supply.
+</Warning>
+
+For existing integrations, send `input` or `text`. The default voice is `alloy` and the default format is `mp3`. The following examples use `coral`.
 
 ```ts
 import { writeFile } from "node:fs/promises";
@@ -57,7 +58,6 @@ import { writeFile } from "node:fs/promises";
 const speech = await client.media.speech({
   input: "Your order has shipped and arrives Thursday.",
   voice: "coral",
-  model: "gpt-4o-mini-tts",
   format: "mp3", // "mp3" | "wav" | "pcm"
 });
 
@@ -67,7 +67,7 @@ await writeFile("reply.mp3", speech.audio!);
 ### Over REST
 
 ```bash
-curl -s -X POST "https://run.camelai.com/v2/speech" \
+curl -fsS "https://run.camelai.com/v2/speech" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -78,14 +78,16 @@ curl -s -X POST "https://run.camelai.com/v2/speech" \
   -D - -o reply.mp3
 ```
 
-The response body contains raw audio bytes with `Content-Type` set to the audio MIME type (for example `audio/mpeg` or `audio/wav`) and an `X-Media-Id: tts_...` header.
+The response body contains raw audio bytes. Check `Content-Type` for the audio format, `X-Media-Id` for the `tts_...` ID, and `X-Cost-Usd` for the platform charge.
+
+Voice support varies by model. For example, `tts-1` and `tts-1-hd` support `alloy` and `coral` but exclude `ballad`, `verse`, `marin`, and `cedar`. If you depend on an exact reading, check the full recording against your script before switching workflows.
 
 ## Search voices (`GET /v2/voices/search`)
 
-`GET /v2/voices/search` lists available voices across `elevenlabs` (default, backed by the ElevenLabs shared voice library when `ELEVENLABS_API_KEY` or a tenant `elevenlabs` provider key is configured), `openai`, `grok`, and `gemini`:
+Use `GET /v2/voices/search` to find built-in voices or search the ElevenLabs shared voice library. The OpenAI list covers [live calls](/camelrun/voice-calls). Check your model's voice support separately for speech files.
 
 ```bash
-curl -s "https://run.camelai.com/v2/voices/search?provider=openai&q=calm&limit=10" \
+curl -fsS "https://run.camelai.com/v2/voices/search?provider=openai&q=alloy&limit=10" \
   -H "Authorization: Bearer $CAMELRUN_API_KEY"
 ```
 

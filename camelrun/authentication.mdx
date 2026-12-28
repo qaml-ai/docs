@@ -53,13 +53,13 @@ In v3, `sessionToken` is the name of v2's `agentToken`, using the same `agt_tok_
 
 `POST /v3/sessions` returns `sessionToken` on authorized creation only. Keep it private: retries do not issue a new token, and hosted MCP (`/v3/mcp`) omits session tokens.
 
-Send a session token via `Authorization: Bearer agt_tok_...`. On the v2 WebSocket endpoints (`GET /v2/agents/:idOrKey/ws` and `GET /v2/voice/sessions/:id/ws`), you can also pass `?token=agt_tok_...`. In v2 paths a session is called an agent.
+Send a session token via `Authorization: Bearer agt_tok_...`. On the v2 WebSocket endpoint (`GET /v2/agents/:idOrKey/ws`), you can also pass `?token=agt_tok_...`. In v2 paths a session is called an agent.
 
 What a session token **can** do (for that one session only):
 
 - Read session state (`GET /v3/sessions/{session}`), its own live runs (`GET /v3/sessions/{session}/runs`, `GET /v3/runs/{runId}`), steps (`/calls`), artifacts, history, events, schedules, and pending inputs
 - Start runs (`POST /v3/sessions/{session}/messages` or `/runs` without `actor`), cancel or abort runs, compact or reset context, trigger dreaming, and run v2 workflows (`POST /v2/agents/:idOrKey/workflows`)
-- Open v2 WebSocket connections (`/v2/agents/:idOrKey/ws`), per-session MCP (`/v2/agents/:idOrKey/mcp`), and voice sessions (`/v2/voice/sessions`)
+- Open v2 WebSocket connections (`/v2/agents/:idOrKey/ws`), per-session MCP (`/v2/agents/:idOrKey/mcp`), and [voice calls](/camelrun/voice-calls) (`POST /v2/voice/calls` with the session ID in `agent` and no `subject` or `keyScope`)
 - Answer standard `ask_human` and `requiresApproval` inputs (`POST /v3/sessions/{session}/inputs/{inputId}`) on runs not bound to an `actor`
 
 What a session token **cannot** do (returns `403 forbidden`):
